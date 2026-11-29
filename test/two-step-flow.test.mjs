@@ -42,7 +42,10 @@ function fakeContext(tools, listeners) {
   const fake = {
     effect(fn) { const disposer = fn(); return typeof disposer === 'function' ? disposer : () => {}; },
     inject(_deps, callback) { callback(fake); },
-    on(name, listener) { listeners.set(name, listener); },
+    on(name, listener) {
+      const previous = listeners.get(name);
+      listeners.set(name, previous ? (...args) => { previous(...args); listener(...args); } : listener);
+    },
     tools: { register(def) { tools.push(def); return () => {}; }, guard() { return () => {}; } },
     webServer: { register(route) { return () => route; }, getOrigin() { return 'http://127.0.0.1:1'; } },
     get(name) {
@@ -66,7 +69,7 @@ async function harness(t, cfg = config()) {
   const tools = [];
   const listeners = new Map();
   const mod = await import('../lib/index.js?two-step-' + Math.random().toString(36).slice(2));
-  mod.apply(fakeContext(tools, listeners));
+  mod.apply(fakeContext(tools, listeners), { update: { skipCheck: true } });
 
   const calls = [];
   const originalFetch = globalThis.fetch;
@@ -308,6 +311,8 @@ test('rewriting the system prompt after a handoff allows the next image call to 
   const promptUpdate = { type: 'system/message', surfaceOp: { op: 'replace', startSeq: 46, endSeq: 46 } };
   session.surface.contentGeneration++;
   resultEvent(session, promptUpdate);
+  session.surface.contentGeneration++;
+  resultEvent(session, { type: 'image/offload', data: { targets: [{ seq: 12, imageIndexes: [0] }] } });
   const image = await generate.execute(args, { ...exec, toolSet: {}, callId: 'submit' });
   assert.ok(image.path);
   assert.equal(calls.length, 1);

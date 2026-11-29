@@ -26,12 +26,14 @@ test('apply registers tools, the prompt section and runtime skills', async (t) =
   const skills = [];
   const routes = [];
   const provided = new Map();
+  const events = new Set();
   const fake = {
     effect(fn) {
       const disposer = fn();
       return typeof disposer === 'function' ? disposer : () => {};
     },
     inject(_deps, callback) { callback(fake); },
+    on(name) { events.add(name); },
     tools: { register(def) { tools.push(def); return () => {}; } },
     webServer: {
       register(route) { routes.push(route); return () => {}; },
@@ -111,6 +113,10 @@ test('apply registers tools, the prompt section and runtime skills', async (t) =
   assert.doesNotMatch(text, /gpt-image-2\.5-sunburst/, 'strict mode must not advertise a different edit model');
   assert.match(text, /生成公式/);
   assert.match(text, /无 negative prompt/);
+  assert.ok(events.has('agent/pre-step'));
+  assert.ok(events.has('agent/turn-stopping'));
+  const imageContext = sections.find((item) => item.name === 'mo-image:image-on-demand');
+  assert.match(imageContext?.text, /read_image/);
 
   assert.equal(skills.length, 2);
   const generationSkill = skills.find((item) => item.name === 'mo-image-generation');
