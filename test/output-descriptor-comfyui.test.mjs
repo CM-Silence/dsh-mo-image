@@ -173,9 +173,9 @@ test('comfyui：轮询 404 视为「还没好」继续问，不是失败', async
 });
 
 test('comfyui：轮询非 404 的 HTTP 错误立即失败', async (t) => {
-  withStub(t, [() => jsonResponse({ error: 'boom' }, 500)]);
+  withStub(t, [() => jsonResponse({ error: { code: 'QueueError', message: 'boom' } }, 500)]);
   await assert.rejects(() => generate(), (error) => {
-    assert.equal(error.message, 'ComfyUI 查询任务失败：HTTP 500');
+    assert.equal(error.message, 'ComfyUI 查询任务失败：HTTP 500：[QueueError] boom');
     return true;
   });
 });

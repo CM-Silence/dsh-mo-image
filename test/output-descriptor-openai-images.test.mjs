@@ -317,6 +317,16 @@ test('同步响应的图下不下来：抛的是下载错误（不是「没有�
   });
 });
 
+test('成图下载保留上游 HTTP 错误详情', async (t) => {
+  stub(t, {
+    [GEN]: jsonResponse({ data: [{ url: 'https://cdn.test/expired.png' }] }),
+    'https://cdn.test/expired.png': () => jsonResponse({ error: { code: 'ExpiredLink', message: 'The image link expired' } }, 403)
+  });
+  await assert.rejects(() => generate(), {
+    status: 403, code: 'download_failed', message: '下载生成图失败：HTTP 403：[ExpiredLink] The image link expired'
+  });
+});
+
 /* -------------------------------------- 迁移后：候选列表的形状与词汇表 */
 
 test('openai-images：output 是 4 条有序候选（现在出图 → 任务包络 → Location → 兜底扫描）', () => {

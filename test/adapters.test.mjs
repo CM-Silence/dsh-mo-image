@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   resolveAdapter, prepareEdit, classifyFailure, readResponseBytes, looksLikeImage
 } from '../lib/adapters.js';
+import { readJsonResponse } from '../lib/adapter-kit.js';
 
 const provider = { baseUrl: 'https://api.siliconflow.cn/v1', key: 'test-key' };
 
@@ -46,9 +47,20 @@ test('unquoted unknown-parameter messages are still droppable', () => {
 });
 
 test('structured error.param is used when the message has no field name', () => {
-  const failure = classifyFailure(400, JSON.stringify({ error: { message: 'bad request', param: 'negative_prompt' } }));
+  const failure = classifyFailure(400, JSON.stringify({ error: { code: 1214, message: 'bad request', param: 'negative_prompt' } }));
   assert.equal(failure.kind, 'param');
   assert.equal(failure.drop, 'negative_prompt');
+  assert.equal(failure.message, '[1214] bad request (negative_prompt)');
+});
+
+test('image JSON responses preserve upstream errors after redacting credentials', async () => {
+  const response = Response.json({ error: { code: 'InvalidImage', message: 'Invalid image for key test-key' } }, { status: 400 });
+  await assert.rejects(readJsonResponse(response, undefined, provider), (error) => {
+    assert.equal(error.localized.params.status, 400);
+    assert.equal(error.localized.params.detail, '[InvalidImage] Invalid image for key [redacted]');
+    assert.match(error.message, /HTTP 400.*InvalidImage/);
+    return true;
+  });
 });
 
 test('response reader refuses oversized bodies', async () => {
