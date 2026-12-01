@@ -1,3 +1,4 @@
+import { singleOutputTool, sessionEvents } from './fixtures/single-output.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readdirSync, readFileSync, existsSync } from 'node:fs';
@@ -32,9 +33,10 @@ function fakeContext(tools) {
     async set() {}, async unset() {}
   };
   const fake = {
+    ...sessionEvents(),
     effect(fn) { const disposer = fn(); return typeof disposer === 'function' ? disposer : () => {}; },
     inject(_deps, callback) { callback(fake); },
-    tools: { register(def) { tools.push(def); return () => {}; }, guard() { return () => {}; } },
+    tools: { register(def) { tools.push(singleOutputTool(def)); return () => {}; }, guard() { return () => {}; } },
     webServer: { register(route) { return () => route; }, getOrigin() { return 'http://127.0.0.1:1'; } },
     get(name) { return name === 'credentials' ? credentials : undefined; }
   };
@@ -54,7 +56,8 @@ async function harness(t, options = {}) {
 
   const tools = [];
   const mod = await import('../lib/index.js?call-lifecycle-' + Math.random().toString(36).slice(2));
-  mod.apply(fakeContext(tools), { update: { skipCheck: true }, ...options.applyOptions });
+  const host = fakeContext(tools);
+  mod.apply(host, { update: { skipCheck: true }, ...options.applyOptions });
 
   const originalFetch = globalThis.fetch;
   const calls = [];
@@ -82,7 +85,7 @@ async function harness(t, options = {}) {
   await settings.execute({}, exec);
 
   return {
-    generate, session, exec, calls,
+    settings, generate, session, exec, calls, userRequest: () => host.userRequest(exec),
     peak: () => peak,
     posts: () => calls.filter((call) => String(call.init.method || '').toUpperCase() === 'POST')
   };
@@ -115,7 +118,7 @@ test('the same callId and request run once and both callers get the same result'
 });
 
 test('a blocked output directory rejects before submission and the same call can be retried after repair', async (t) => {
-  const { generate, exec, posts } = await harness(t);
+  const { generate, exec, posts, userRequest } = await harness(t);
   const out = path.join(exec.agent.session.header.cwd, 'generated-images');
   writeFileSync(out, 'an existing file blocks the output directory');
   const args = { prompt: 'a cat' };
@@ -128,6 +131,7 @@ test('a blocked output directory rejects before submission and the same call can
   assert.equal(posts().length, 0);
 
   rmSync(out);
+  userRequest();
   const result = await generate.execute(args, exec);
   assert.equal(posts().length, 1);
   assert.deepEqual(readdirSync(out), [path.basename(result.path)]);
@@ -154,10 +158,11 @@ test('the same callId with a different request is a conflict, not a silent reuse
   assert.equal(posts().length, 1, 'the conflicting call must not submit again');
 });
 
-test('a new callId is a new task even when the prompt is identical', async (t) => {
-  const { generate, exec, posts } = await harness(t);
+test('a fresh user request can generate the same prompt again', async (t) => {
+  const { generate, exec, posts, userRequest } = await harness(t);
 
   await generate.execute({ prompt: 'a cat' }, exec);
+  userRequest();
   exec.callId = 'call-2';
   const second = await generate.execute({ prompt: 'a cat' }, exec);
 
@@ -165,14 +170,28 @@ test('a new callId is a new task even when the prompt is identical', async (t) =
   assert.ok(second.path);
 });
 
-test('upstream calls respect the queue concurrency limit', async (t) => {
-  const { generate, session, calls, peak } = await harness(t, {
+test('a confirmed chat batch submits each paid request once and runs serially', async (t) => {
+  const { generate, session, posts, peak } = await harness(t, { delayMs: 30 });
+  const args = { prompt: 'cat', output_count: 3, output_index: 1 };
+  const exec = { agent: { session } };
+  const warning = await generate.execute(args, exec);
+  assert.equal(posts().length, 0);
+  const confirmed = { ...args, batch_confirmation: warning.batch_confirmation };
+  await Promise.all([1, 2, 3].map((index) => generate.execute({ ...confirmed, output_index: index }, exec)));
+  assert.equal(posts().length, 3);
+  assert.equal(peak(), 1);
+  await assert.rejects(generate.execute(confirmed, { ...exec, callId: 'new-id' }), /已经尝试/);
+  assert.equal(posts().length, 3);
+});
+
+test('upstream calls from independent workers respect the queue concurrency limit', async (t) => {
+  const { settings, generate, session, calls, peak } = await harness(t, {
     delayMs: 60,
     applyOptions: { queue: { concurrency: 2, maxWaiting: 8 } }
   });
-
-  const callsToMake = [1, 2, 3].map((index) => {
-    const exec = { callId: 'queue-' + index, signal: new AbortController().signal, agent: { session } };
+  const callsToMake = [1, 2, 3].map(async (index) => {
+    const exec = { callId: 'queue-' + index, signal: new AbortController().signal, agent: { session: { header: session.header } } };
+    await settings.execute({}, exec);
     return generate.execute({ prompt: 'cat ' + index }, exec);
   });
   const results = await Promise.all(callsToMake);

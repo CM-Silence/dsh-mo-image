@@ -1,3 +1,4 @@
+import { singleOutputTool, sessionEvents } from './fixtures/single-output.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -43,10 +44,11 @@ function fakeContext(tools) {
     async unset() {}
   };
   const fake = {
+    ...sessionEvents(),
     effect(fn) { const disposer = fn(); return typeof disposer === 'function' ? disposer : () => {}; },
     inject(_deps, callback) { callback(fake); },
     tools: {
-      register(def) { tools.push(def); return () => {}; },
+      register(def) { tools.push(singleOutputTool(def)); return () => {}; },
       guard(def) { guards.push(def); return () => {}; }
     },
     webServer: { register(route) { return () => route; }, getOrigin() { return 'http://127.0.0.1:1'; } },
@@ -68,7 +70,8 @@ async function generateWith(t, activeModel, args) {
 
   const tools = [];
   const mod = await import('../lib/index.js?auto-' + activeModel + '-' + Math.random().toString(36).slice(2));
-  mod.apply(fakeContext(tools));
+  const host = fakeContext(tools);
+  mod.apply(host);
   const generate = tools.find((tool) => tool.name === 'mo_image_generate');
   const edit = tools.find((tool) => tool.name === 'mo_image_edit');
   const settings = tools.find((tool) => tool.name === 'mo_image_settings');
@@ -84,7 +87,7 @@ async function generateWith(t, activeModel, args) {
   t.after(() => { globalThis.fetch = originalFetch; });
   const session = { header: { cwd: os.tmpdir() } };
   const exec = { signal: new AbortController().signal, agent: { session } };
-  return { generate, edit, settings, calls, home, reference, session, exec };
+  return { generate, edit, settings, calls, home, reference, session, exec, userRequest: () => host.userRequest(exec) };
 }
 
 test('auto mode lets the model pick any model from the active provider', async (t) => {
@@ -141,7 +144,7 @@ test('outside auto mode a different model is refused with both ids named', async
 });
 
 test('a provider argument is validated against the selected provider, not obeyed', async (t) => {
-  const { generate, settings, calls, exec } = await generateWith(t, 'gpt-image-2.5-flare', {});
+  const { generate, settings, calls, exec, userRequest } = await generateWith(t, 'gpt-image-2.5-flare', {});
   await settings.execute({}, exec);
 
   // 同名模型在另一个提供商里也存在：换了提供商就必须拒绝，不能拿名字对上就当同一个。
@@ -151,6 +154,7 @@ test('a provider argument is validated against the selected provider, not obeyed
   );
   assert.equal(calls.length, 0);
 
+  userRequest();
   await generate.execute({ prompt: 'a cat', model: 'gpt-image-2.5-flare', provider: 'p1' }, exec);
   assert.equal(calls.length, 1);
   assert.ok(calls[0].url.startsWith('https://api.test/v1'));

@@ -68,6 +68,18 @@ test('every image tool registers under the DSH output contract', async (t) => {
     registered.map((tool) => tool.name).sort(),
     ['mo_image_edit', 'mo_image_generate', 'mo_image_settings']
   );
+  for (const tool of registered.filter(({ name }) => /_(generate|edit)$/.test(name))) {
+    const session = {};
+    const args = { prompt: 'test', ...(tool.name === 'mo_image_edit' && { images: ['reference.png'] }) };
+    await assert.rejects(tool.execute(args, { agent: { session } }), /output_count/);
+    const warnings = await Promise.all([1, 2].map((index) => tool.execute(
+      { ...args, output_count: 2, output_index: index }, { agent: { session }, callId: 'warning-' + index }
+    )));
+    assert.equal(warnings[0].path, '');
+    assert.equal(warnings[0].note, '你正在尝试一次生成多份素材，这会消耗大量额度，请确保你理解了用户的需求，不要浪费用户的额度。如果你确定这就是用户想要的结果，请重试');
+    assert.equal(warnings[1].batch_confirmation, warnings[0].batch_confirmation);
+    assert.deepEqual(JSON.parse(tool.output.render(args, warnings[0])[0].text), warnings[0]);
+  }
 });
 
 test('the settings output schema matches the payload and renders the same json', async (t) => {

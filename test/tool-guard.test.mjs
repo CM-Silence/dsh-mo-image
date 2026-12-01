@@ -1,3 +1,4 @@
+import { singleOutputTool, sessionEvents } from './fixtures/single-output.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -38,9 +39,10 @@ function fakeContext(tools) {
     async unset() {}
   };
   const fake = {
+    ...sessionEvents(),
     effect(fn) { const disposer = fn(); return typeof disposer === 'function' ? disposer : () => {}; },
     inject(_deps, callback) { callback(fake); },
-    tools: { register(def) { tools.push(def); return () => {}; } },
+    tools: { register(def) { tools.push(singleOutputTool(def)); return () => {}; } },
     webServer: { register(route) { return () => route; }, getOrigin() { return 'http://127.0.0.1:1'; } },
     get(name) { return name === 'credentials' ? credentials : undefined; }
   };
@@ -58,7 +60,8 @@ test('a model argument outside Auto mode is refused, and provider cannot redirec
 
   const tools = [];
   const mod = await import('../lib/index.js?tool-guard-test');
-  mod.apply(fakeContext(tools));
+  const host = fakeContext(tools);
+  mod.apply(host);
   const generate = tools.find((tool) => tool.name === 'mo_image_generate');
   const settings = tools.find((tool) => tool.name === 'mo_image_settings');
   assert.ok(generate);
@@ -81,12 +84,14 @@ test('a model argument outside Auto mode is refused, and provider cannot redirec
   );
   assert.equal(calls.length, 0, 'a refused model argument must not reach the network');
 
+  host.userRequest(exec);
   await assert.rejects(
     generate.execute({ prompt: 'a red apple', model: 'gpt-image-2.5-flare', provider: 'p-other' }, exec),
     /提供商/
   );
   assert.equal(calls.length, 0, 'a foreign provider must not reach the network');
 
+  host.userRequest(exec);
   const result = await generate.execute({ prompt: 'a red apple', model: 'gpt-image-2.5-flare', provider: 'p-active' }, exec);
   assert.ok(result.path);
   assert.equal(calls.length, 1);

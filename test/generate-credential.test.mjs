@@ -1,3 +1,4 @@
+import { singleOutputTool, sessionEvents } from './fixtures/single-output.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync, truncateSync, unlinkSync } from 'node:fs';
@@ -52,9 +53,10 @@ test('generation resolves the key from the credentials service without a config 
   let maxImageBytes;
   const projections = { stateOf(_session, key) { return key === 'workingDirectory' ? currentDirectory : null; } };
   const fake = {
+    ...sessionEvents(),
     effect(fn) { const disposer = fn(); return typeof disposer === 'function' ? disposer : () => {}; },
     inject(_deps, callback) { callback(fake); },
-    tools: { register(def) { tools.push(def); return () => {}; } },
+    tools: { register(def) { tools.push(singleOutputTool(def)); return () => {}; } },
     webServer: {
       register(route) { routes.push(route); return () => {}; },
       getOrigin() { return 'http://127.0.0.1:1'; }
@@ -111,6 +113,7 @@ test('generation resolves the key from the credentials service without a config 
 
   currentDirectory = null;
   maxImageBytes = 1;
+  fake.userRequest(exec);
   const oversized = await generate.execute({ prompt: 'keep preview on a host with a lower size limit' }, exec);
   assert.equal(path.dirname(oversized.path), path.join(home, 'generated-images'));
   assert.match(generate.output.render({}, oversized)[0].text, /\(http[^)]+\/api\/mo-image\/preview\//);

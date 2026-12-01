@@ -127,7 +127,7 @@ test('a failed settings registration still leaves the image tool and its fallbac
   const { marker, exec, settings, generate } = await harness(t, { rejectSettings: true });
   assert.equal(settings, undefined);
   assert.doesNotMatch(marker(exec), /mo_image_settings/);
-  assert.equal((await generate.execute({ prompt: 'a harbor' }, exec)).needsSettings, true);
+  assert.equal((await generate.execute({ output_count: 1, output_index: 1, prompt: 'a harbor' }, exec)).needsSettings, true);
 });
 
 test('a host without prompt variables gets the same state computed inline', async (t) => {
@@ -152,7 +152,7 @@ test('after compaction the marker leads directly to a full image-tool handoff', 
   assert.match(update, /直接调用生图\/改图工具接收完整配置/);
   assert.doesNotMatch(update, /mo_image_settings/);
 
-  const handoff = await generate.execute({ prompt: 'a harbor' }, exec);
+  const handoff = await generate.execute({ output_count: 1, output_index: 1, prompt: 'a harbor' }, exec);
   assert.equal(handoff.needsSettings, true);
   assert.deepEqual(handoff.settings, first);
   assert.match(marker({ agent: { session } }), /一致/);

@@ -1,3 +1,4 @@
+import { singleOutputTool, userMessage } from './fixtures/single-output.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -46,7 +47,7 @@ function fakeContext(tools, listeners) {
       const previous = listeners.get(name);
       listeners.set(name, previous ? (...args) => { previous(...args); listener(...args); } : listener);
     },
-    tools: { register(def) { tools.push(def); return () => {}; }, guard() { return () => {}; } },
+    tools: { register(def) { tools.push(singleOutputTool(def)); return () => {}; }, guard() { return () => {}; } },
     webServer: { register(route) { return () => route; }, getOrigin() { return 'http://127.0.0.1:1'; } },
     get(name) {
       if (name === 'credentials') return credentials;
@@ -87,7 +88,7 @@ async function harness(t, cfg = config()) {
   };
   const tool = (name) => tools.find((item) => item.name === name);
   return {
-    home, calls, exec, tool, listeners,
+    home, calls, exec, tool, listeners, userRequest: () => listeners.get('session/event')(exec.agent.session, userMessage),
     settings: tool('mo_image_settings'),
     generate: tool('mo_image_generate'),
     edit: tool('mo_image_edit')
@@ -223,7 +224,7 @@ test('selector guards fixed model, size and quality while automatic settings per
   cfg.providers[0].presetId = 'openai';
   cfg.active.model = cfg.providers[0].models[0];
   cfg.defaults = { ...cfg.defaults, quality: 'auto' };
-  const { settings, generate, edit, exec, calls, home } = await harness(t, cfg);
+  const { userRequest, settings, generate, edit, exec, calls, home } = await harness(t, cfg);
   const first = await settings.execute({}, exec);
   assert.equal(first.qualityMode, 'auto');
   assert.equal(first.sizeMode, 'auto');
@@ -231,6 +232,7 @@ test('selector guards fixed model, size and quality while automatic settings per
   assert.ok(generate.parameters.properties.quality);
   assert.ok(edit.parameters.properties.quality);
   await assert.rejects(() => generate.execute({ prompt: 'test', model: cfg.providers[0].models[1] }, exec), /只能由用户/);
+  userRequest();
   await assert.rejects(() => generate.execute({ prompt: 'test', quality: 'unsupported-tier' }, exec), {
     code: 'image_settings_mismatch', message: /不支持质量档位.*refresh/
   });
@@ -238,8 +240,11 @@ test('selector guards fixed model, size and quality while automatic settings per
 
   const reference = path.join(home, 'reference.png');
   writeFileSync(reference, Buffer.from(PNG_1PX, 'base64'));
+  userRequest();
   await generate.execute({ prompt: 'test', quality: 'low', size: '1024x1536' }, exec);
+  userRequest();
   await edit.execute({ prompt: 'edit', images: [reference], quality: 'medium', size: '1536x1024' }, exec);
+  userRequest();
   await generate.execute({ prompt: 'use API default' }, exec);
   const automatic = JSON.parse(calls[0].init.body);
   assert.equal(automatic.model, cfg.active.model);
@@ -256,6 +261,7 @@ test('selector guards fixed model, size and quality while automatic settings per
   assert.equal(fixed.changes.quality, 'high');
   assert.equal(fixed.changes.sizeMode, 'fixed');
   assert.ok(fixed.removed.includes('qualityOptions'));
+  userRequest();
   await generate.execute({ prompt: 'keep picker settings', quality: 'low', size: '1024x1536' }, exec);
   const pinned = JSON.parse(calls[3].init.body);
   assert.equal(pinned.quality, 'high');
@@ -337,7 +343,7 @@ test('an exposed parameter row is sent and never reported as "unsupported workfl
       ]
     }
   };
-  const { settings, generate, calls, exec } = await harness(t, cfg);
+  const { userRequest, settings, generate, calls, exec } = await harness(t, cfg);
   await settings.execute({}, exec);
 
   const first = await generate.execute({ prompt: 'a city at dusk', params: { steps: 30 } }, exec);
@@ -347,6 +353,7 @@ test('an exposed parameter row is sent and never reported as "unsupported workfl
   assert.equal(first.note, undefined, 'nothing to report when the parameter really landed');
 
   // 认不出的键才提，而且不再说「不支持工作流参数」（A1111 / 通用路径都认这张表）。
+  userRequest();
   const second = await generate.execute({ prompt: 'a city at dusk', params: { steps: 30, mystery: 1 } }, exec);
   assert.match(String(second.note), /mystery/);
   assert.doesNotMatch(String(second.note), /不支持工作流参数/);
@@ -395,10 +402,11 @@ test('reading again while nothing changed answers with the unchanged marker only
 });
 
 test('a later generation reuses the read instead of asking for another', async (t) => {
-  const { settings, generate, exec, calls } = await harness(t);
+  const { userRequest, settings, generate, exec, calls } = await harness(t);
   await settings.execute({}, exec);
   await generate.execute({ prompt: 'a city at dusk' }, exec);
   // 下一轮对话：配置没变，就不要再拦一次。
+  userRequest();
   await generate.execute({ prompt: 'a forest at dawn' }, exec);
   assert.equal(calls.length, 2);
 });
@@ -508,7 +516,7 @@ test('a handoff in one session does not unlock another session', async (t) => {
 });
 
 test('a failed request keeps the settings read valid', async (t) => {
-  const { settings, generate, calls, exec } = await harness(t);
+  const { userRequest, settings, generate, calls, exec } = await harness(t);
   await settings.execute({}, exec);
 
   // 网络挂一次：请求失败，但已经读到过的配置不该被作废。
@@ -524,6 +532,7 @@ test('a failed request keeps the settings read valid', async (t) => {
     assert.doesNotMatch(error.message, /配置不匹配|refresh/);
     return true;
   });
+  userRequest();
   const retry = await generate.execute({ prompt: 'a harbor' }, exec);
   assert.equal(retry.needsSettings, undefined, 'a failed request must not consume the read');
   assert.equal(calls.length, 1);
@@ -667,7 +676,7 @@ test('image tools do not use settings read by a sibling call in the same step', 
 for (const kind of ['generate', 'edit']) {
   test(`${kind} replays safely and recovers from stale arguments after a delta`, async (t) => {
     const harnessResult = await harness(t);
-    const { settings, exec, home, calls } = harnessResult;
+    const { userRequest, settings, exec, home, calls } = harnessResult;
     const tool = harnessResult[kind];
     const prompt = 'A lighthouse at dusk with a sign reading "Måke".';
     const args = { prompt };
@@ -702,8 +711,9 @@ for (const kind of ['generate', 'edit']) {
     assert.equal(changed.settings.changes.model, next.active.model);
     assert.equal(calls.length, 1);
 
+    userRequest();
     await assert.rejects(tool.execute({ ...args, model: next.providers[0].models[0] }, { ...exec, callId: 'stale-model' }), {
-      code: 'image_settings_mismatch', message: /生图配置不匹配（未提交）.*refresh.*只重试一次/
+      code: 'image_settings_mismatch', message: /生图配置不匹配（未提交）.*用户明确允许重试.*refresh/
     });
     assert.equal(calls.length, 1, 'old tool arguments are rejected before submitting');
 
@@ -711,6 +721,7 @@ for (const kind of ['generate', 'edit']) {
     assert.equal(full.model, next.active.model);
     assert.equal(full.revision, changed.settings.revision);
     assert.equal(full.changes, undefined);
+    userRequest();
     const recovered = await tool.execute(args, { ...exec, callId: 'repaired' });
     assert.equal(recovered.model, full.model);
     assert.equal(calls.length, 2, 'the corrected call submits once');

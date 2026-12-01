@@ -1,3 +1,4 @@
+import { singleOutputTool } from './fixtures/single-output.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readdirSync, readFileSync } from 'node:fs';
@@ -45,7 +46,7 @@ async function harness(t, defaults) {
   const ctx = {
     effect(fn) { const disposer = fn(); return typeof disposer === 'function' ? disposer : () => {}; },
     inject(_deps, callback) { callback(ctx); },
-    tools: { register(def) { tools.push(def); return () => {}; }, guard() { return () => {}; } },
+    tools: { register(def) { tools.push(singleOutputTool(def)); return () => {}; }, guard() { return () => {}; } },
     webServer: { register(route) { return () => route; }, getOrigin() { return 'http://127.0.0.1:1'; } },
     get(name) { return name === 'credentials' ? credentials : undefined; }
   };

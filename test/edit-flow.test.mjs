@@ -1,3 +1,4 @@
+import { singleOutputTool } from './fixtures/single-output.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -35,7 +36,7 @@ test('edit flow reads a local reference and sends a JSON image payload', async (
   const fake = {
     effect(fn) { const disposer = fn(); return typeof disposer === 'function' ? disposer : () => {}; },
     inject(_deps, callback) { callback(fake); },
-    tools: { register(def) { tools.push(def); return () => {}; } },
+    tools: { register(def) { tools.push(singleOutputTool(def)); return () => {}; } },
     webServer: {
       register(route) { return () => route; },
       getOrigin() { return 'http://127.0.0.1:1'; }

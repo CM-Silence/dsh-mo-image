@@ -1,3 +1,4 @@
+import { singleOutputTool } from './fixtures/single-output.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -284,7 +285,7 @@ function mount(home, saved = new Map()) {
       },
       async unset(ref) { saved.delete(ref); }
     },
-    tools: { register(tool) { tools.set(tool.name, tool); return () => {}; } },
+    tools: { register(tool) { tools.set(tool.name, singleOutputTool(tool)); return () => {}; } },
     webServer: {
       getOrigin: () => 'http://127.0.0.1:1',
       register(route) { routes.set(route.path, route.handler); return () => {}; }
