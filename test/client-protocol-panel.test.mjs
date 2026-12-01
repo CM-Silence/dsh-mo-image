@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-import { adapterManifest, providerPresetManifest } from '../lib/adapters.js';
+import { adapterManifest, localPresetManifest, providerPresetManifest } from '../lib/adapters.js';
 import { normalizeConfig } from '../lib/config-store.js';
 import { resolveConfiguredOutput } from '../lib/provider-operations.js';
 
@@ -42,6 +42,7 @@ const T = {
   'form.modeCustom': '自定义模型 API',
   'form.modeLocal': '本地模型',
   'form.localDeployer': '本地部署器',
+  'form.providerDocs': '部署文档',
   'form.keyLocalOptional': '本地无鉴权可留空',
   'form.keyEnter': '输入 API 密钥',
   'form.providerUnrecognized': '未识别出提供商预设，将使用通用协议配置；如需零配置体验，请从「第三方模型提供商」里选择。',
@@ -1128,6 +1129,25 @@ test('新建提供商的三个 tab 按「第三方 → 本地 → 自定义」�
   const providerSelect = collect(node, (item) => item.type === 'select'
     && collect(item, (child) => child.type === 'option' && child.props.value === 'openai').length === 1)[0];
   assert.ok(providerSelect, '默认选中的仍是「第三方模型提供商」（catalog）');
+});
+
+test('本地部署文档跟随所选预设，兼容部署器各有入口', () => {
+  const localPresets = localPresetManifest();
+  const client = loadClient({ preserveFormState: true, localPresets });
+  client.setCatalog();
+  const provider = { id: '', name: '', baseUrl: '', adapter: '', presetId: '', models: [], names: {} };
+  const form = () => renderForm(client, provider, true);
+  collect(form(), (item) => item.type === 'button' && text(item).join('') === '本地模型')[0].props.onClick();
+  for (const preset of localPresets) {
+    const selector = collect(form(), (item) => item.type === 'select')[0];
+    selector.props.onChange({ target: { value: preset.id } });
+    const node = form();
+    const links = collect(node, (item) => item.type === 'a');
+    assert.ok(links.length, preset.id);
+    assert.deepEqual(links.map((link) => link.props.href), preset.setupDocs.map(({ url }) => url));
+    assert.deepEqual(links.map((link) => text(link).join('')), preset.setupDocs.map(({ name }) => name ?? '部署文档'));
+    assert.match(text(node).join(''), /部署文档/);
+  }
 });
 
 test('新增 sd-server：与云厂商预设同一规则，鉴权 / 返回格式都不渲染', () => {
