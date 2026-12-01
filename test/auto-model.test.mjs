@@ -10,7 +10,7 @@ import { configWriteReason } from '../lib/config-guard.js';
 
 const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=';
 
-function makeHome(activeModel) {
+function makeHome(activeModel, providerOverrides) {
   const home = mkdtempSync(path.join(os.tmpdir(), 'mo-image-auto-'));
   const state = path.join(home, 'mo-image');
   mkdirSync(state, { recursive: true });
@@ -20,7 +20,7 @@ function makeHome(activeModel) {
       {
         id: 'p1', name: 'Test', baseUrl: 'https://api.test/v1',
         apiKeyEnv: 'MO_IMAGE_P1_API_KEY', protocol: 'openai-images', adapter: 'openai-images',
-        models: ['gpt-image-2.5-flare', 'gpt-image-2.5-sunburst'], names: {}
+        models: ['gpt-image-2.5-flare', 'gpt-image-2.5-sunburst'], names: {}, ...providerOverrides
       },
       {
         id: 'p2', name: 'Other', baseUrl: 'https://other.test/v1',
@@ -57,8 +57,8 @@ function fakeContext(tools) {
   return fake;
 }
 
-async function generateWith(t, activeModel, args) {
-  const home = makeHome(activeModel);
+async function generateWith(t, activeModel, providerOverrides) {
+  const home = makeHome(activeModel, providerOverrides);
   const reference = path.join(home, 'reference.png');
   writeFileSync(reference, Buffer.from(PNG_1PX, 'base64'));
   const previousHome = process.env.DSH_HOME;
@@ -95,6 +95,34 @@ test('auto mode lets the model pick any model from the active provider', async (
   await settings.execute({}, exec);
   await generate.execute({ prompt: 'a cat', model: 'gpt-image-2.5-sunburst' }, exec);
   assert.equal(JSON.parse(calls[0].init.body).model, 'gpt-image-2.5-sunburst');
+});
+
+test('a failed Auto edit offers only later editable models and waits for a user choice', async (t) => {
+  const disabled = { operations: { edit: { fields: { image: null } } } };
+  const { edit, settings, exec, reference, userRequest } = await generateWith(t, 'auto', {
+    models: ['A', 'B', 'C', 'D', 'E', 'F'], modelOptions: { A: disabled, D: disabled }
+  });
+  await settings.execute({}, exec);
+  const attempts = [];
+  const succeed = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const id = init.body.get('model');
+    attempts.push(id);
+    return id === 'E' ? succeed(url, init) : new Response('model unavailable', { status: 403 });
+  };
+  const args = { prompt: 'Change the background', images: [reference] };
+  await assert.rejects(edit.execute(args, exec), (error) => {
+    assert.match(error.message, /model unavailable/);
+    assert.match(error.message, /Auto 模型 B .*（C、E、F）.*询问用户/s);
+    return true;
+  });
+  await assert.rejects(edit.execute({ ...args, model: 'C' }, exec), /已经尝试过/);
+  assert.deepEqual(attempts, ['B']);
+  userRequest();
+  assert.equal((await edit.execute({ ...args, model: 'E' }, exec)).model, 'E');
+  userRequest();
+  await assert.rejects(edit.execute({ ...args, model: 'F' }, exec), /Auto 模型 F .*没有后续兼容模型/);
+  assert.deepEqual(attempts, ['B', 'E', 'F']);
 });
 
 test('auto mode without a model argument is an error, not a silent guess', async (t) => {
