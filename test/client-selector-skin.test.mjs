@@ -189,6 +189,8 @@ const messages = {
   'seat.back': '返回',
   'seat.settingsAria': '生图设置',
   'seat.moreSettings': '其他设置',
+  'seat.outputLimit': '限制生成数量',
+  'seat.proactiveRead': '主动读取',
   'seat.menuPromptOptimization': '提示词优化',
   'seat.promptOptimizationUsage': '用量更多',
   'seat.notSelected': '未选择',
@@ -306,6 +308,30 @@ test('the empty provider page reserves the upstream 48px empty row', () => {
   );
   const popover = collectClass(tree, 'cmes-popover')[0];
   assert.equal(popover.props.style['--cmes-height'], '98px');
+});
+
+test('long Codex provider and model lists have independent 252px scroll areas', () => {
+  const client = loadClient();
+  const models = Array.from({ length: 24 }, (_, index) => 'model-' + index);
+  const providers = Array.from({ length: 18 }, (_, index) => ({
+    id: 'provider-' + index, name: 'Provider ' + index, models
+  }));
+  const render = (view) => client.render(
+    client.h(client.__test.CodexImageSeat, {
+      t: ct, store: { providers, active: { providerId: providers[0].id, model: models[0] }, defaults: {} },
+      setStore() {}, qualitySpec: railSpec
+    }),
+    seed({ open: true, pane: 'models', view, subProvider: view === 2 ? providers.at(-1).id : null,
+      menuPos: { left: 100, bottom: 50 } })
+  );
+  for (const [view, className, height] of [[1, 'cmes-rows', '302px'], [2, 'cmes-list', '348px']]) {
+    const tree = render(view);
+    const scroller = collectClass(tree, className)[0];
+    assert.equal(scroller.props.style.maxHeight, 252);
+    assert.equal(scroller.props.style.overflowY, 'auto');
+    assert.equal(scroller.props.style.overscrollBehavior, 'contain');
+    assert.equal(collectClass(tree, 'cmes-popover')[0].props.style['--cmes-height'], height);
+  }
 });
 
 test('entering a provider page does not steal focus mid-slide', () => {
@@ -971,13 +997,14 @@ test('the preset rows hide the width and height unless custom is selected', () =
   }
 });
 
-test('other settings keeps only size controls', () => {
+test('other settings contains size controls and the output limit and proactive reading checkboxes', () => {
   const client = loadClient();
+  let saved;
   const tree = client.render(
     client.h(client.__test.CodexImageSeat, {
       t: ct,
       store: storeFixture(),
-      setStore() {},
+      setStore(next) { saved = next; },
       qualitySpec: railSpec
     }),
     seed({ open: true, pane: 'models', view: 2, subProvider: '__size' })
@@ -991,6 +1018,16 @@ test('other settings keeps only size controls', () => {
     'the settings page has no prompt optimization checkbox'
   );
   assert.equal(collectClass(tree, 'cmes-rows').length >= 1, true);
+  const outputLimit = collectType(tree, 'input').find((input) => input.props['aria-label'] === ct('seat.outputLimit'));
+  assert.equal(outputLimit.props.type, 'checkbox');
+  assert.equal(outputLimit.props.checked, true);
+  outputLimit.props.onChange({ target: { checked: false } });
+  assert.equal(saved.defaults.outputLimit, false);
+  const proactive = collectType(tree, 'input').find((input) => input.props['aria-label'] === ct('seat.proactiveRead'));
+  assert.equal(proactive.props.type, 'checkbox');
+  assert.equal(proactive.props.checked, false);
+  proactive.props.onChange({ target: { checked: true } });
+  assert.equal(saved.defaults.proactiveRead, true);
   const reset = collectClass(tree, 'cmes-reset')[0];
   assert.equal(reset.props.title, undefined, 'the native title is replaced by the instant tip');
   assert.equal(typeof reset.props.onPointerEnter, 'function', 'hover shows the instant tip');

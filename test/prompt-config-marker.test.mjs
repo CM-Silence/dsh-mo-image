@@ -38,7 +38,11 @@ function fakeContext(tools, prompt, options = {}) {
     async unset() {}
   };
   const systemPrompt = {
-    section(definition) { prompt.section = definition; return () => {}; }
+    section(definition) {
+      if (definition.name.endsWith(':prompt-recipe')) prompt.section = definition;
+      if (definition.name.endsWith('-on-demand')) prompt.attachmentPolicy = definition;
+      return () => {};
+    }
   };
   if (options.variables !== false) {
     systemPrompt.variable = options.variableThrows
@@ -46,6 +50,7 @@ function fakeContext(tools, prompt, options = {}) {
       : (name, provider) => { prompt.variables[name] = provider; return () => {}; };
   }
   const fake = {
+    on() {},
     effect(fn) { const disposer = fn(); return typeof disposer === 'function' ? disposer : () => {}; },
     inject(_deps, callback) { callback(fake); },
     tools: {
@@ -96,6 +101,26 @@ test('the prompt section carries the config-state placeholder and its provider',
   const text = prompt.section.text();
   assert.match(text, /\{\{mo_image_config\}\}/, 'the host interpolates the marker, so the section stays current');
   assert.equal(typeof marker, 'function', 'the variable provider is registered next to the section');
+});
+
+test('proactive reading follows the live setting while delivery remains media only', async (t) => {
+  const { prompt, settings, home, exec } = await harness(t);
+  const text = () => prompt.attachmentPolicy.text();
+  assert.match(text(), /Proactive reading is off/);
+  assert.equal((await settings.execute({}, exec)).proactiveRead, false);
+  const file = path.join(home, 'mo-image', 'config.json');
+  const cfg = config();
+  cfg.defaults.proactiveRead = true;
+  writeFileSync(file, JSON.stringify(cfg));
+  assert.match(text(), /may inspect user uploads without asking/);
+  assert.equal((await settings.execute({}, exec)).changes.proactiveRead, true);
+  assert.match(text(), /deliver only the finished assets unless the user requests/);
+  assert.match(text(), /Inspect the generated assets only when asked/);
+
+  cfg.defaults.proactiveRead = false;
+  writeFileSync(file, JSON.stringify(cfg));
+  assert.match(text(), /Inspect user uploads only when the user requests/);
+  assert.equal((await settings.execute({}, exec)).changes.proactiveRead, false);
 });
 
 test('the marker follows this session only, and clears once the settings were read', async (t) => {

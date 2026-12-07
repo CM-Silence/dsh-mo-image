@@ -116,7 +116,7 @@ test('apply registers tools, the prompt section and runtime skills', async (t) =
   assert.ok(events.has('agent/pre-step'));
   assert.ok(events.has('agent/turn-stopping'));
   const imageContext = sections.find((item) => item.name === 'mo-image:image-on-demand');
-  assert.match(imageContext?.text, /read_image/);
+  assert.match(imageContext?.text(), /read_image/);
 
   assert.equal(skills.length, 2);
   const generationSkill = skills.find((item) => item.name === 'mo-image-generation');

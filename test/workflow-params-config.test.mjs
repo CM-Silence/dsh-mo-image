@@ -261,7 +261,7 @@ test('settingsPayload says the size is fixed so the model leaves it alone', () =
     sizeMode: 'fixed', size: '768x1024'
   });
   assert.equal(payload.sizeMode, 'fixed');
-  assert.equal(payload.size, '768x1024');
+  assert.equal(payload.size, undefined);
   assert.match(payload.hint, /不要填 size/);
 });
 

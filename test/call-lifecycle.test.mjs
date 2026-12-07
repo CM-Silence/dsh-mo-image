@@ -1,7 +1,7 @@
 import { singleOutputTool, sessionEvents } from './fixtures/single-output.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readdirSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, rmdirSync, readdirSync, readFileSync, existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -85,7 +85,7 @@ async function harness(t, options = {}) {
   await settings.execute({}, exec);
 
   return {
-    settings, generate, session, exec, calls, userRequest: () => host.userRequest(exec),
+    home, settings, generate, session, exec, calls, userRequest: () => host.userRequest(exec),
     peak: () => peak,
     posts: () => calls.filter((call) => String(call.init.method || '').toUpperCase() === 'POST')
   };
@@ -115,6 +115,43 @@ test('the same callId and request run once and both callers get the same result'
   assert.equal(posts().length, 1, 'only one paid POST for one call identity');
   assert.equal(first.path, second.path);
   assert.equal(first.model, 'some-image-model');
+});
+
+test('changing the output limit updates the current session and controls submission', async (t) => {
+  const { home, settings, generate, exec, posts } = await harness(t);
+  const configFile = path.join(home, 'mo-image', 'config.json');
+  const config = JSON.parse(readFileSync(configFile, 'utf8'));
+  const setLimit = (value) => {
+    config.defaults.outputLimit = value;
+    writeFileSync(configFile, JSON.stringify(config));
+  };
+  const call = (callId, args) => generate.execute({ prompt: 'a cat', ...args }, { ...exec, callId });
+  // Override the existing fixture's default count to exercise calls that omit it.
+  const noCount = { output_count: undefined, output_index: undefined };
+
+  assert.equal((await settings.execute({ refresh: true }, exec)).outputLimit, true);
+  await assert.rejects(call('missing-count', noCount), /output_count/);
+  await assert.rejects(call('excess-index', { output_count: 1, output_index: 2 }), /output_index/);
+  assert.equal(posts().length, 0);
+
+  setLimit(false);
+  const disabled = await call('disabled-settings', noCount);
+  assert.equal(disabled.needsSettings, true);
+  assert.equal(disabled.settings.changes.outputLimit, false);
+  assert.ok((await call('unlimited-first', noCount)).path);
+  assert.ok((await call('unlimited-second', noCount)).path);
+  assert.equal(posts().length, 2);
+
+  // Keep the prior revision in context before the legacy fixture's periodic refresh.
+  await settings.execute({ refresh: true }, exec);
+  setLimit(true);
+  const enabled = await call('enabled-settings', noCount);
+  assert.equal(enabled.needsSettings, true);
+  assert.equal(enabled.settings.changes.outputLimit, true);
+  await assert.rejects(call('missing-count-again', noCount), /output_count/);
+  assert.ok((await call('limited-first', { output_count: 1, output_index: 1 })).path);
+  await assert.rejects(call('limited-extra', { output_count: 1, output_index: 1 }), /已经尝试过/);
+  assert.equal(posts().length, 3);
 });
 
 test('a blocked output directory rejects before submission and the same call can be retried after repair', async (t) => {
@@ -203,7 +240,7 @@ test('upstream calls from independent workers respect the queue concurrency limi
 
 /* ------------------------------------------------------- 异步任务日志 */
 
-function makeBflHome() {
+function makeBflHome(auto) {
   const home = mkdtempSync(path.join(os.tmpdir(), 'mo-image-bfl-'));
   const state = path.join(home, 'mo-image');
   mkdirSync(state, { recursive: true });
@@ -212,16 +249,16 @@ function makeBflHome() {
     providers: [{
       id: 'p1', name: 'BFL', baseUrl: 'https://api.bfl.ai/v1',
       apiKeyEnv: 'MO_IMAGE_BFL_KEY', optionalKey: true, adapter: 'bfl',
-      models: ['flux-2-pro'], names: {}
+      models: ['flux-2-pro', 'flux-2-max'], names: {}
     }],
-    active: { providerId: 'p1', model: 'flux-2-pro' },
+    active: { providerId: 'p1', model: auto ? 'auto' : 'flux-2-pro' },
     defaults: { quality: 'high', auto: true, width: 1024, height: 1024, promptOptimization: true }
   }), 'utf8');
   return home;
 }
 
-async function bflHarness(t) {
-  const home = makeBflHome();
+async function bflHarness(t, { auto = false, beforeDownload } = {}) {
+  const home = makeBflHome(auto);
   const work = mkdtempSync(path.join(os.tmpdir(), 'mo-image-bfl-cwd-'));
   const previousHome = process.env.DSH_HOME;
   process.env.DSH_HOME = home;
@@ -251,6 +288,7 @@ async function bflHarness(t) {
       });
     }
     if (target === 'https://cdn.test/bfl.png') {
+      beforeDownload?.(work);
       return new Response(Buffer.from(PNG_1PX, 'base64'), { status: 200, headers: { 'content-type': 'image/png' } });
     }
     throw new Error('unexpected url ' + target);
@@ -289,6 +327,39 @@ test('an async generate writes a resumable job record', async (t) => {
   assert.ok(record.pollTarget.includes('/get_result'));
   const rendered = generate.output.render({}, result).map((block) => block.text || '').join('\n');
   assert.match(rendered, new RegExp(result.jobId), 'the model must be able to see the resume id');
+});
+
+test('Auto resumes an accepted job after a local save failure with only one submission', async (t) => {
+  let blockSave = true;
+  const { work, generate, exec, calls } = await bflHarness(t, {
+    auto: true,
+    beforeDownload(workspace) {
+      if (!blockSave) return;
+      const out = path.join(workspace, 'generated-images');
+      // Block the save after the writable-directory check and upstream acceptance.
+      rmdirSync(out);
+      writeFileSync(out, 'block the output directory');
+    }
+  });
+  let jobId;
+  await assert.rejects(generate.execute({ prompt: 'a fox', model: 'flux-2-pro' }, exec), (error) => {
+    assert.equal(error.code, 'save_failed');
+    assert.equal(error.submissionState, 'accepted');
+    assert.equal(error.resumable, true);
+    assert.ok(error.jobId);
+    jobId = error.jobId;
+    assert.ok(error.message.includes('resume_job_id=' + jobId));
+    assert.doesNotMatch(error.message, /Auto 模型|后续兼容模型/);
+    return true;
+  });
+
+  rmSync(path.join(work, 'generated-images'));
+  blockSave = false;
+  const result = await generate.execute({ resume_job_id: jobId }, { ...exec, callId: 'bfl-resume' });
+  assert.equal(result.jobId, jobId);
+  assert.deepEqual(readFileSync(result.path), Buffer.from(PNG_1PX, 'base64'));
+  assert.equal(calls.filter((call) => call.method === 'POST').length, 1);
+  assert.equal(calls.filter((call) => call.url.endsWith('/get_result?id=job-1')).length, 2);
 });
 
 async function restartPlugin(tools) {

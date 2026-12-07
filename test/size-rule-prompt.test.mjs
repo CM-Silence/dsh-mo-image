@@ -7,7 +7,8 @@ import { promptSectionText, sizeRuleText } from '../lib/prompt-profiles.js';
 
 test('a fixed size tells the model not to send size', () => {
   const text = promptSectionText({ model: 'flux-2-pro', sizeMode: 'fixed', size: '1024x1024' });
-  assert.match(text, /尺寸已固定为 1024x1024，不要传 size/);
+  assert.match(text, /尺寸由选择器固定，不要传 size/);
+  assert.doesNotMatch(text, /1024x1024/);
   assert.match(text, /提供商和模型同样由选择器控制/);
 });
 
@@ -32,18 +33,19 @@ test('the Auto-model section carries the size rule too', () => {
 
 test('the Auto-model section gets the fixed wording when the picker pins a size', () => {
   const text = promptSectionText({ model: 'auto', models: ['m1'], sizeMode: 'fixed', size: '768x1024' });
-  assert.match(text, /尺寸已固定为 768x1024/);
+  assert.match(text, /尺寸由选择器固定/);
+  assert.doesNotMatch(text, /768x1024/);
   assert.doesNotMatch(text, /模型同样由选择器控制/);
 });
 
-test('strict is announced in both modes', () => {
-  assert.match(sizeRuleText({ sizeMode: 'fixed', size: '512x512', strict: true }), /严格模式已开/);
-  assert.match(sizeRuleText({ sizeMode: 'auto', strict: true }), /严格模式已开/);
-  assert.doesNotMatch(sizeRuleText({ sizeMode: 'auto', strict: false }), /严格模式已开/);
+test('strict resizing leaves the size instructions stable', () => {
+  for (const sizeMode of ['auto', 'fixed']) {
+    assert.equal(sizeRuleText({ sizeMode, strict: true }), sizeRuleText({ sizeMode, strict: false }));
+  }
 });
 
 test('an aspect adapter explains that only the ratio matters', () => {
-  assert.match(sizeRuleText({ sizeMode: 'fixed', control: 'aspect', aspect: '3:4', tier: '2K' }), /只吃宽高比/);
+  assert.match(sizeRuleText({ sizeMode: 'auto', control: 'aspect' }), /只吃宽高比/);
 });
 
 test('a prompt-only adapter says the size is already written into the prompt', () => {

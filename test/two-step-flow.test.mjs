@@ -101,7 +101,7 @@ test('the settings tool returns a minimal json with the model and a one-line hin
   assert.equal(settings.parameters.required, undefined, 'the settings tool takes no arguments');
 
   const result = await settings.execute({}, exec);
-  assert.deepEqual(Object.keys(result).sort(), ['canEdit', 'control', 'hint', 'model', 'promptOptimization', 'provider', 'qualityMode', 'revision', 'sizeMode', 'strict']);
+  assert.deepEqual(Object.keys(result).sort(), ['canEdit', 'control', 'hint', 'model', 'outputLimit', 'proactiveRead', 'promptOptimization', 'provider', 'qualityMode', 'revision', 'sizeMode']);
   assert.equal(result.provider, 'p1', 'the provider is reported by id only');
   assert.equal(result.model, 'flux-2-klein-4b.safetensors');
   assert.equal(result.promptOptimization, true);
@@ -137,7 +137,7 @@ test('auto mode lists the model ids to pick from', async (t) => {
   assert.equal(rendered.editModels, undefined, 'IDs appear only in the model-facing catalog');
 });
 
-test('Auto candidate details are scoped, reusable and refreshed when size or params change', async (t) => {
+test('Auto candidates refresh when exposed parameters change and reuse settings across fixed size changes', async (t) => {
   const cfg = config();
   cfg.active = { providerId: 'p1', model: 'auto' };
   cfg.defaults = { ...cfg.defaults, auto: false, width: 1024, height: 1024 };
@@ -152,7 +152,8 @@ test('Auto candidate details are scoped, reusable and refreshed when size or par
   assert.equal((await settings.execute({ model: 'missing' }, exec)).model, undefined);
   const detail = await settings.execute({ model }, exec);
   assert.equal(detail.model, model);
-  assert.equal(detail.size, '1024x1024');
+  assert.equal(detail.sizeMode, 'fixed');
+  assert.equal(detail.size, undefined);
   assert.equal(detail.canEdit, true);
   assert.equal(detail.models, undefined);
   assert.deepEqual(detail.params, [{ name: 'steps', type: 'number', description: 'Sampling steps', default: '12' }]);
@@ -170,12 +171,12 @@ test('Auto candidate details are scoped, reusable and refreshed when size or par
 
   cfg.defaults.height = 1536;
   writeFileSync(file, JSON.stringify(cfg, null, 2), 'utf8');
-  const reloaded = await settings.execute({}, exec);
-  assert.deepEqual(reloaded.changes, { size: '1024x1536' }, 'unmodified directory is omitted');
-  const resized = await settings.execute({ model }, exec);
-  assert.deepEqual(resized.changes, { size: '1024x1536' });
+  assert.equal((await settings.execute({}, exec)).unchanged, true);
+  assert.equal((await settings.execute({ model }, exec)).unchanged, true);
   cfg.providers[0].modelOptions[model].params[0].default = '24';
   writeFileSync(file, JSON.stringify(cfg, null, 4), 'utf8');
+  const updated = await settings.execute({}, exec);
+  assert.notEqual(updated.changes.candidateRevision, expanded.changes.candidateRevision);
   const changed = await settings.execute({ model }, exec);
   assert.equal(changed.changes.params[0].default, '24');
   assert.equal(calls.length, 0);
@@ -258,7 +259,7 @@ test('selector guards fixed model, size and quality while automatic settings per
   writeFileSync(path.join(home, 'mo-image', 'config.json'), JSON.stringify(cfg, null, 2));
   const fixed = await settings.execute({}, exec);
   assert.equal(fixed.changes.qualityMode, 'fixed');
-  assert.equal(fixed.changes.quality, 'high');
+  assert.equal(fixed.changes.quality, undefined);
   assert.equal(fixed.changes.sizeMode, 'fixed');
   assert.ok(fixed.removed.includes('qualityOptions'));
   userRequest();
@@ -266,6 +267,24 @@ test('selector guards fixed model, size and quality while automatic settings per
   const pinned = JSON.parse(calls[3].init.body);
   assert.equal(pinned.quality, 'high');
   assert.equal(pinned.size, '1024x1024');
+
+  cfg.defaults = { ...cfg.defaults, quality: 'medium', height: 1536 };
+  writeFileSync(path.join(home, 'mo-image', 'config.json'), JSON.stringify(cfg));
+  userRequest();
+  const updated = await generate.execute({ prompt: 'use the updated picker settings' }, exec);
+  assert.equal(updated.needsSettings, undefined);
+  const next = JSON.parse(calls[4].init.body);
+  assert.equal(next.quality, 'medium');
+  assert.equal(next.size, '1024x1536');
+
+  cfg.defaults = { ...cfg.defaults, auto: true, quality: 'auto' };
+  writeFileSync(path.join(home, 'mo-image', 'config.json'), JSON.stringify(cfg, null, 2));
+  userRequest();
+  const handoff = await generate.execute({ prompt: 'use the automatic settings' }, exec);
+  assert.equal(handoff.needsSettings, true);
+  assert.equal(handoff.settings.changes.sizeMode, 'auto');
+  assert.equal(handoff.settings.changes.qualityMode, 'auto');
+  assert.equal(calls.length, 5);
 });
 
 test('generating without reading the settings hands over the config instead of failing', async (t) => {
@@ -338,18 +357,28 @@ test('an exposed parameter row is sent and never reported as "unsupported workfl
   cfg.providers[0].modelOptions = {
     'flux-2-klein-4b.safetensors': {
       params: [
-        { name: 'steps', type: 'number', default: '20', expose: true },
+        { name: 'steps', type: 'number', default: '20' },
         { name: 'cfg_scale', type: 'number', default: '7' }
       ]
     }
   };
-  const { userRequest, settings, generate, calls, exec } = await harness(t, cfg);
+  const { userRequest, settings, generate, calls, exec, home } = await harness(t, cfg);
   await settings.execute({}, exec);
 
+  const rows = cfg.providers[0].modelOptions[cfg.active.model].params;
+  rows[0].expose = true;
+  writeFileSync(path.join(home, 'mo-image', 'config.json'), JSON.stringify(cfg, null, 2));
+  const handoff = await generate.execute({ prompt: 'a city at dusk' }, exec);
+  assert.equal(handoff.needsSettings, true);
+  assert.deepEqual(handoff.settings.changes.params, [{ name: 'steps', type: 'number' }]);
+  assert.equal(calls.length, 0);
+
+  rows[1].default = '8';
+  writeFileSync(path.join(home, 'mo-image', 'config.json'), JSON.stringify(cfg));
   const first = await generate.execute({ prompt: 'a city at dusk', params: { steps: 30 } }, exec);
   const body = JSON.parse(calls[calls.length - 1].init.body);
   assert.equal(body.steps, 30, 'an exposed row takes the model value');
-  assert.equal(body.cfg_scale, 7, 'an unexposed row still sends its default');
+  assert.equal(body.cfg_scale, 8, 'an unexposed row sends the latest fixed value');
   assert.equal(first.note, undefined, 'nothing to report when the parameter really landed');
 
   // 认不出的键才提，而且不再说「不支持工作流参数」（A1111 / 通用路径都认这张表）。
@@ -452,7 +481,7 @@ test('refresh brings the full payload back when the conversation lost it', async
   assert.match(again.hint, /30–80 词/, 'the full writing hint comes back');
 });
 
-test('switching away from Auto removes obsolete catalog and size fields', async (t) => {
+test('switching away from Auto removes obsolete catalog fields', async (t) => {
   const next = config();
   next.active.model = 'auto';
   next.defaults = { ...next.defaults, auto: false, width: 1024, height: 1024 };
@@ -465,7 +494,7 @@ test('switching away from Auto removes obsolete catalog and size fields', async 
   next.defaults.auto = true;
   writeFileSync(path.join(home, 'mo-image', 'config.json'), JSON.stringify(next, null, 2), 'utf8');
   const delta = await settings.execute({}, exec);
-  assert.deepEqual(delta.removed.sort(), ['editModelIndexes', 'models', 'size']);
+  assert.deepEqual(delta.removed.sort(), ['candidateRevision', 'editModelIndexes', 'models']);
   assert.equal(delta.baseRevision, before.revision);
   const reconstructed = { ...before, ...delta.changes, revision: delta.revision };
   for (const key of delta.removed) delete reconstructed[key];
