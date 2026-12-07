@@ -31,6 +31,12 @@ dsh plugin --profile desktop add dsh-mo-image
 
 模型设为「自动」时，对话模型可从当前提供商的目录中选择。尺寸、质量和参考图数量由所选模型决定。在「模型目录」展开模型行，可查看输入和输出设置。预设默认上锁，需要覆盖时先解开对应设置的锁。
 
+### DSH Go 手机版
+
+- **模型设置**。在支持 App 内网页插件面板的 DSH Go 本机引擎上，从设置首页的「能力」分组打开「生图模型」。
+- **模型选择器**。在「网页」模式中，生图选择器位于对话模型选择器旁。在原生聊天界面中，打开输入框上方的「插件 → 生图模型」。 [DSH Go 网页面板说明](https://github.com/ccch1mneyyy/dsh-go/blob/v1.7.0/docs/plugins/web-panels.md)
+- 当前连接没有显示设置入口时，可以切到「网页」模式，选择「设置 → 生图模型」。连接无法打开网页时，请在运行插件的主机上打开 DSH Web。 [DSH Go 网页模式说明](https://github.com/ccch1mneyyy/dsh-go/blob/main/docs/guide/zh/05-web.md)
+
 ### 使用本地服务或第三方中转站
 
 - **本地服务**。先启动 ComfyUI、AUTOMATIC1111、SwarmUI 等服务，在「本地模型」选择对应预设，确认服务地址和端口，随后添加模型。服务无需鉴权时，API 密钥可以留空。
@@ -43,7 +49,7 @@ dsh plugin --profile desktop add dsh-mo-image
 
 **生成新图**
 
-> 画一张 1024 × 1024 的电商主图，白色背景，产品居中。
+> 画一张 1024 × 1024 的二次元风格猫娘图片，白色背景，产品居中。
 
 **用参考图改图**
 
