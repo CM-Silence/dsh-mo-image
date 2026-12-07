@@ -29,11 +29,15 @@ const DEFAULT_PRESETS = [
 /** A stateful React stand-in, so clicks and drags re-render the settings section. */
 function createHarness({
   config, modelsResponse = FETCHED, adapters = DEFAULT_ADAPTERS, primitives = null,
-  presets = DEFAULT_PRESETS, legacyWebView = false
+  presets = DEFAULT_PRESETS, legacyWebView = false, islandForm, configReadFailures = 0
 } = {}) {
   let loaded = null;
   let dirty = false;
   const hookStores = new Map();
+  const effects = [];
+  const listeners = new Map();
+  const portals = [];
+  let hostConfig = config;
   let currentHooks = null;
   let hookIndex = 0;
 
@@ -49,7 +53,18 @@ function createHarness({
         dirty = true;
       }];
     },
-    useEffect() { hookIndex += 1; },
+    useEffect(effect, deps) {
+      const index = hookIndex++;
+      if (!islandForm) return;
+      const hooks = currentHooks;
+      const previous = hooks[index];
+      if (!previous || !deps || deps.some((dep, i) => dep !== previous.deps?.[i])) {
+        effects.push(() => {
+          previous?.cleanup?.();
+          hooks[index] = { deps, cleanup: effect() };
+        });
+      }
+    },
     useLayoutEffect() { hookIndex += 1; },
     useMemo(fn) { hookIndex += 1; return fn(); },
     useCallback(fn) { hookIndex += 1; return fn; },
@@ -61,11 +76,17 @@ function createHarness({
   };
   const window = {
     __ModuleLoader__: { load(definition) { loaded = definition; } },
-    addEventListener() {},
-    removeEventListener() {},
-    dispatchEvent() {}
+    ...(islandForm === 'panel' && { __DSH_BOOT__: { entries: [{ id: 'dsh-codex-selector' }] } }),
+    addEventListener(type, listener) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(listener);
+    },
+    removeEventListener(type, listener) { listeners.get(type)?.delete(listener); },
+    dispatchEvent(event) { for (const listener of listeners.get(event.type) || []) listener(event); }
   };
   const document = {
+    documentElement: { getAttribute(name) { return name === 'data-dsh-go-island-form' ? islandForm : null; } },
+    addEventListener() {}, removeEventListener() {},
     querySelectorAll() { return []; }, querySelector() { return null; }, getElementById() { return null; },
     createElement() { return { id: '', textContent: '', parentNode: null }; },
     head: { appendChild() {} }, body: {}, styleSheets: [], adoptedStyleSheets: []
@@ -84,11 +105,15 @@ function createHarness({
       if (String(url).endsWith('/api/mo-image/models')) {
         return new Response(JSON.stringify(modelsResponse), { status: 200, headers: { 'content-type': 'application/json' } });
       }
+      if (url === '/api/mo-image/config' && method === 'GET' && configReadFailures > 0) {
+        configReadFailures--;
+        return Response.json({ error: 'Configuration unavailable' }, { status: 503 });
+      }
       // 保存走的是「服务端回写一份权威配置」那条路：回的是**刚发上去的**那份，
       // 不是打开页面时的旧配置——否则保存后的列表看起来什么都没发生。
       const saved = method === 'POST' && init && init.body ? JSON.parse(init.body).config : null;
       return new Response(JSON.stringify({
-        ok: true, config: saved || config, adapters,
+        ok: true, config: saved || hostConfig, adapters,
         providerPresets: presets,
         localPresets: []
       }), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -100,7 +125,7 @@ function createHarness({
   vm.runInContext(source, context, { filename: 'client.js' });
   const api = loaded.factory((name) => {
     if (name === 'react') return React;
-    if (name === 'react-dom') return { createPortal(node) { return node; } };
+    if (name === 'react-dom') return { createPortal(node) { portals.push(node); return node; } };
     if (name === '@deepseek-ai/dsh-client-ui-primitives' && primitives) return primitives;
     return {};
   });
@@ -145,17 +170,22 @@ function createHarness({
     return { type: node.type, props: node.props || {}, children: (node.children || []).map(render) };
   }
 
-  function renderRoot() {
-    const settings = registrations.find(({ definition }) => definition.name === 'settings.section');
+  function renderRoot(slot = 'settings.section') {
+    const entry = registrations.find(({ definition }) => definition.name === slot);
     for (let i = 0; i < 12; i += 1) {
       dirty = false;
-      const tree = render({ type: settings.component, props: settings.definition.inject(), children: [] });
+      const tree = render({ type: entry.component, props: entry.definition.inject(), children: [] });
+      for (const effect of effects.splice(0)) effect();
       if (!dirty) return tree;
     }
     throw new Error('render did not settle');
   }
 
-  return { fetchCalls, renderRoot };
+  return {
+    fetchCalls, renderRoot, portals, registrations,
+    setHostConfig(next) { hostConfig = next; },
+    failNextConfigRead() { configReadFailures++; }
+  };
 }
 
 function walk(node, visit) {
@@ -271,6 +301,51 @@ async function openProviderEditor(config, options = {}) {
   tree = harness.renderRoot();
   return { harness, tree };
 }
+
+test('DSH Go opens the Image models settings row and can retry an unavailable config', async () => {
+  const harness = createHarness({ config: baseConfig(), islandForm: 'page', configReadFailures: 1 });
+  const settings = harness.registrations.find(({ definition }) => definition.name === 'settings.section').definition;
+  assert.equal(settings.id, 'mo-image-models');
+  assert.equal(settings.label(), 'Image models');
+  assert.match(textOf(harness.renderRoot()).join(' '), /Loading models/);
+  await settle();
+  const errorPage = harness.renderRoot();
+  assert.match(textOf(errorPage).join(' '), /Configuration unavailable/);
+  assert.equal(findButton(errorPage, 'Add provider').props.disabled, true);
+  findButton(errorPage, 'Retry').props.onClick();
+  await settle();
+  assert.match(textOf(harness.renderRoot()).join(' '), /OpenAI production/);
+  assert.equal(findButton(harness.renderRoot(), 'Add provider').props.disabled, false);
+});
+
+test('DSH Go opens the image picker inline and refreshes the configuration before saving a selection', async () => {
+  const config = baseConfig();
+  const harness = createHarness({ config, islandForm: 'panel' });
+  const pickerSlot = 'conversation.input.right';
+  const picker = harness.registrations.find(({ definition }) => definition.name === pickerSlot).definition;
+  assert.equal(picker.label(), 'Image models');
+  const seat = () => harness.renderRoot(pickerSlot);
+  const menu = () => findAll(seat(), (node) => node.props['data-mo-image-inline-menu'] === '')[0];
+  const trigger = () => findAll(seat(), (node) => node.props['aria-haspopup'] === 'menu')[0];
+  seat();
+  await settle();
+  harness.setHostConfig({ ...config, providers: [{ ...config.providers[0], models: ['alpha-model', 'gamma-model'] }] });
+  harness.failNextConfigRead();
+  trigger().props.onClick();
+  assert.match(textOf(menu()).join(' '), /Loading models/);
+  await settle();
+  assert.match(textOf(menu()).join(' '), /Configuration unavailable/);
+  assert.equal(findButton(menu(), 'Model'), null);
+  findButton(menu(), 'Retry').props.onClick();
+  await settle();
+  findButton(menu(), 'Model').props.onClick();
+  findButton(menu(), 'gamma-model').props.onClick();
+  await settle();
+  const saved = harness.fetchCalls.find((request) => request.url === '/api/mo-image/config' && request.method === 'POST');
+  assert.deepEqual(JSON.parse(saved.body).config.active, { providerId: 'p1', model: 'gamma-model' });
+  assert.equal(menu(), undefined);
+  assert.equal(harness.portals.length, 0);
+});
 
 test('settings renders and loads providers in an older WebView without the host locale service', async () => {
   const harness = createHarness({ config: baseConfig(), legacyWebView: true });
