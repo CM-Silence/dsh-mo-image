@@ -4,6 +4,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fitSize, prepareGenerate, resolveAdapter } from '../lib/adapters.js';
+import { selectedPromptPreset } from '../lib/prompt-presets.js';
 
 import {
   activeImageState, capabilityManifest, createConfigStore, normalizeConfig, normalizeDefaults, readConfig, resolveSizeRequest,
@@ -19,6 +20,25 @@ test('normalizeDefaults keeps quality, strict and prompt optimization rules', ()
   assert.equal(defaults.promptOptimization, false);
   assert.equal(defaults.width, 1024);
   assert.equal(defaults.height, 1536);
+});
+
+test('shared prompt presets migrate independently and deleted examples stay deleted', () => {
+  const legacy = { id: 'my-prompt', name: '自定义', content: '原文' };
+  const defaults = normalizeDefaults({ promptPresets: [legacy], promptPresetId: legacy.id });
+  const { image, audio, video } = defaults.promptPresets;
+  assert.ok(image.some((item) => item.name === '角色三视图'));
+  assert.ok(audio.some((item) => item.name === '配乐 · 探索场景'));
+  assert.ok(video.some((item) => item.name === '产品环绕展示'));
+  for (const kind of ['image', 'audio', 'video']) {
+    assert.deepEqual(selectedPromptPreset(defaults, defaults, kind), legacy);
+  }
+  audio.find((item) => item.id === legacy.id).content = '声音';
+  video.length = 0;
+  const restored = normalizeDefaults(JSON.parse(JSON.stringify(defaults)));
+  assert.equal(selectedPromptPreset(restored).content, '原文');
+  assert.equal(selectedPromptPreset(restored, restored, 'audio').content, '声音');
+  assert.deepEqual(restored.promptPresets.video, []);
+  assert.equal(selectedPromptPreset(restored, restored, 'video'), undefined);
 });
 
 test('normalizeConfig keeps the active model and drops unknown provider fields', () => {

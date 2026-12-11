@@ -756,3 +756,37 @@ for (const kind of ['generate', 'edit']) {
     assert.equal(calls.length, 2, 'the corrected call submits once');
   });
 }
+
+test('a fixed preset supplies the image prompt and edits to its content trigger a settings delta', async (t) => {
+  const cfg = config();
+  const preset = { id: 'p-night', name: '夜景', content: '第一行。\n第二行。' };
+  Object.assign(cfg.defaults, { promptPresets: [preset], promptPresetId: preset.id, promptOptimization: false });
+  const { settings, generate, edit, exec, calls, home, userRequest } = await harness(t, cfg);
+  const initial = await settings.execute({}, exec);
+  assert.equal(initial.promptPreset.name, preset.name);
+  assert.match(initial.hint, /省略 prompt/);
+  await generate.execute({}, exec);
+  assert.equal(JSON.parse(calls[0].init.body).prompt, preset.content);
+  preset.content += '\n第三行。';
+  writeFileSync(path.join(home, 'mo-image', 'config.json'), JSON.stringify(cfg));
+  userRequest();
+  const delta = await generate.execute({ prompt: 'ignored' }, exec);
+  assert.equal(delta.needsSettings, true);
+  assert.notEqual(delta.settings.changes.promptPreset.revision, initial.promptPreset.revision);
+  const reference = path.join(home, 'reference.png');
+  writeFileSync(reference, Buffer.from(PNG_1PX, 'base64'));
+  await edit.execute({ prompt: 'ignored', images: [reference] }, exec);
+  const body = calls.at(-1).init.body;
+  assert.equal(typeof body === 'string' ? JSON.parse(body).prompt : body.get('prompt'), preset.content);
+
+  preset.content = '主体：{prompt}\n倒影：{prompt}';
+  writeFileSync(path.join(home, 'mo-image', 'config.json'), JSON.stringify(cfg));
+  userRequest();
+  const changed = await generate.execute({}, { ...exec, callId: 'template-change' });
+  assert.equal(changed.settings.changes.promptPreset.template, preset.content);
+  await assert.rejects(generate.execute({ prompt: '  ' }, exec), /\{prompt\}/);
+  userRequest();
+  const fill = '白猫 $& {prompt}';
+  await generate.execute({ prompt: fill }, exec);
+  assert.equal(JSON.parse(calls.at(-1).init.body).prompt, '主体：' + fill + '\n倒影：' + fill);
+});
