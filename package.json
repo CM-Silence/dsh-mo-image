@@ -1,6 +1,6 @@
 {
   "name": "dsh-mo-image",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "DSH plugin: generate and edit images with model-aware prompt guidance over an OpenAI-compatible image model",
   "type": "module",
   "main": "lib/index.js",
