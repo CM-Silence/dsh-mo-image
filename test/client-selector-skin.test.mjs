@@ -5,7 +5,7 @@ import vm from 'node:vm';
 
 // Hook positions are centralized here; tests seed state by name so a hook
 // insertion only changes this table.
-const HOOK = { open: 2, pane: 3, view: 4, subProvider: 5, dragging: 9, message: 10, menuPos: 14, liveFraction: 15, tip: 17 };
+const HOOK = { open: 2, pane: 3, view: 4, subProvider: 5, dragging: 9, message: 10, menuPos: 14, liveFraction: 15 };
 function seed(values) {
   return new Map(Object.entries(values).map(([key, value]) => [HOOK[key], value]));
 }
@@ -188,10 +188,12 @@ const messages = {
   'seat.sizeStrict': '严格',
   'seat.back': '返回',
   'seat.settingsAria': '生图设置',
+  'seat.settings': '设置',
   'seat.moreSettings': '其他设置',
   'seat.outputLimit': '限制生成数量',
   'seat.proactiveRead': '主动读取',
-  'seat.menuPromptOptimization': '提示词优化',
+  'seat.aiOptimize': 'AI自动优化', 'seat.editPromptPresets': '编辑提示词预设',
+  'seat.menuPromptOptimization': '提示词预设',
   'seat.promptOptimizationUsage': '用量更多',
   'seat.notSelected': '未选择',
   'seat.on': '开',
@@ -206,7 +208,7 @@ const messages = {
   'seat.qualityUnsupported': '此模型未提供质量档位',
   'seat.qualityWarning': '更快消耗使用额度',
   'seat.levelsCount': '{count} 档',
-  'seat.sizeTitle': '尺寸',
+  'seat.sizeTitle': '尺寸设置',
   'seat.back': '返回',
   'seat.modelAutoHint': '让模型自己挑一个',
   'quality.off': '关闭',
@@ -758,7 +760,7 @@ test('opening a provider flips the viewport into the slide state', () => {
   assert.match(text, /gpt-image-2\.5-flare/);
 });
 
-test('the size tool opens a second page with auto and both sides', () => {
+test('the size settings page has auto and both sides', () => {
   const client = loadClient();
   const tree = client.render(
     client.h(client.__test.CodexImageSeat, {
@@ -770,7 +772,9 @@ test('the size tool opens a second page with auto and both sides', () => {
     seed({ open: true, pane: 'models', view: 2, subProvider: '__size' })
   );
   const text = collectText(tree).join(' ');
-  assert.match(text, /其他设置/);
+  assert.match(text, /尺寸设置/);
+  assert.doesNotMatch(text, /其他设置|限制生成数量|主动读取/);
+  assert.equal(collectClass(tree, 'cmes-back')[0].props.style, undefined);
   assert.doesNotMatch(text, /自动尺寸，交给模型决定/);
   assert.match(text, /宽/);
   assert.match(text, /高/);
@@ -997,21 +1001,27 @@ test('the preset rows hide the width and height unless custom is selected', () =
   }
 });
 
-test('other settings contains size controls and the output limit and proactive reading checkboxes', () => {
+test('the settings menu separates size controls from output and proactive reading', () => {
   const client = loadClient();
   let saved;
-  const tree = client.render(
+  const render = (subProvider) => client.render(
     client.h(client.__test.CodexImageSeat, {
       t: ct,
       store: storeFixture(),
       setStore(next) { saved = next; },
       qualitySpec: railSpec
     }),
-    seed({ open: true, pane: 'models', view: 2, subProvider: '__size' })
+    seed({ open: true, pane: 'models', view: 2, subProvider })
   );
+  const settings = render('__settings');
+  assert.deepEqual(collectClass(settings, 'cmes-title').flatMap(node => collectText(node)), ['设置']);
+  const links = collectType(settings, 'button').filter(node => node.props.role === 'menuitem');
+  assert.deepEqual(links.map(node => collectClass(node, 'cmes-rowName').flatMap(label => collectText(label)).join('')), ['尺寸设置', '其他设置']);
+  assert.equal(collectType(settings, 'input').filter(node => node.props.type === 'checkbox').length, 0);
+  const tree = render('__more');
   const text = collectText(tree).join(' ');
   assert.match(text, /其他设置/);
-  assert.match(text, /尺寸/);
+  assert.doesNotMatch(text, /尺寸设置/);
   assert.equal(
     collectType(tree, 'input').filter((input) => input.props['aria-label'] === ct('seat.menuPromptOptimization')).length,
     0,
@@ -1029,11 +1039,12 @@ test('other settings contains size controls and the output limit and proactive r
   proactive.props.onChange({ target: { checked: true } });
   assert.equal(saved.defaults.proactiveRead, true);
   const reset = collectClass(tree, 'cmes-reset')[0];
+  assert.equal(reset.props['aria-label'], '设置');
   assert.equal(reset.props.title, undefined, 'the native title is replaced by the instant tip');
   assert.equal(typeof reset.props.onPointerEnter, 'function', 'hover shows the instant tip');
 });
 
-test('the prompt optimization star shows the quota hint and toggles the real default', () => {
+test('the preset star opens the menu and selecting AI again turns it off', () => {
   const client = loadClient();
   let saved = null;
   const tree = client.render(
@@ -1050,46 +1061,27 @@ test('the prompt optimization star shows the quota hint and toggles the real def
   assert.ok(star.length >= 1, 'the prompt optimization star is rendered');
   const starButton = collectClass(tree, 'cmes-fast')[0];
   assert.ok(starButton, 'the star is the fast-slot button');
-  assert.equal(starButton.props.title, undefined, 'the native title is replaced by the codex tooltip');
-  assert.equal(starButton.props['aria-label'], '提示词优化');
-  assert.equal(starButton.props['aria-describedby'], 'mo-image-prompt-tip');
-  assert.equal(starButton.props['aria-pressed'], true);
-  const tip = collectClass(tree, 'cmes-tip')[0];
-  assert.ok(tip, 'the codex tooltip is rendered next to the popover');
-  assert.match(tip.props.className, /cmes-tip/);
-  assert.doesNotMatch(tip.props.className, /show/);
-  assert.equal(collectClass(tree, 'cmes-tipTitle').length, 1);
-  const text = collectText(tree).join(' ');
-  assert.match(text, /提示词优化/);
-  assert.match(text, /用量更多/);
+  assert.equal(starButton.props.title, undefined, 'the native title is replaced by the instant tip');
+  assert.equal(starButton.props['aria-label'], '提示词预设');
+  assert.equal(starButton.props['aria-haspopup'], 'menu');
+  assert.equal(typeof starButton.props.onPointerEnter, 'function');
   const starPath = star[0].children[0].props.d;
   assert.match(starPath, /^M12 3\.5/, 'the icon uses the three-sparkle AI cluster');
   assert.equal(star[0].children.length, 3, 'large sparkle plus two small ones');
   assert.equal(star[0].props.style.display, 'block');
-  assert.equal(starButton.props.style.justifyContent, 'center', 'the icon is centered in its button');
-  assert.equal(starButton.props.style.alignItems, 'center');
   starButton.props.onClick();
-  assert.equal(saved.defaults.promptOptimization, false, 'clicking the star writes the real default');
-});
-
-test('hover shows the two-line codex tooltip card', () => {
-  const client = loadClient();
-  const tree = client.render(
-    client.h(client.__test.CodexImageSeat, {
-      t: ct,
-      store: storeFixture(),
-      setStore() {},
-      qualitySpec: railSpec,
-      sessionId: 's1'
-    }),
-    seed({ open: true, pane: 'quality', tip: true })
-  );
-  const tip = collectClass(tree, 'cmes-tip')[0];
-  assert.match(tip.props.className, /cmes-tip show/);
-  assert.equal(tip.props.role, 'tooltip');
-  assert.equal(tip.props.id, 'mo-image-prompt-tip');
-  const lines = collectText(tip);
-  assert.deepEqual(lines, ['提示词优化', '用量更多']);
+  assert.equal(saved, null);
+  const menu = client.render(client.h(client.__test.CodexImageSeat, {
+    t: ct, store: storeFixture(), setStore(next) { saved = next; }, qualitySpec: railSpec
+  }), seed({ open: true, pane: 'models', view: 2, subProvider: '__presets' }));
+  const automatic = collectType(menu, 'button').find((node) => collectText(node).includes('AI自动优化'));
+  const edit = collectType(menu, 'button').find((node) => collectText(node).includes('编辑提示词预设'));
+  assert.equal(collectType(automatic.children[0], 'svg')[0].props['aria-hidden'], 'true');
+  assert.equal(collectType(edit.children[0], 'circle').length, 1);
+  assert.equal(collectClass(menu, 'cmes-back')[0].props.style, undefined);
+  assert.equal(automatic.props['aria-checked'], true);
+  automatic.props.onClick();
+  assert.equal(saved.defaults.promptOptimization, false);
 });
 
 test('disabling prompt optimization removes the star from the trigger', () => {
@@ -1105,7 +1097,7 @@ test('disabling prompt optimization removes the star from the trigger', () => {
     seed({ open: true, pane: 'quality' })
   );
   assert.equal(collectClass(tree, 'cmes-trigger')[0].props.className.includes('fast'), false);
-  assert.equal(collectClass(tree, 'cmes-fast')[0].props['aria-pressed'], false);
+  assert.equal(collectClass(tree, 'cmes-fast')[0].props.className.includes(' active'), false);
   assert.equal(collectClass(tree, 'cmes-star').length, 1, 'only the popover button keeps the outline star');
 });
 
@@ -1197,4 +1189,27 @@ test('the size settings survive the client store round-trip', () => {
   assert.equal(next.defaults.tier, '2K');
   assert.equal(next.defaults.preset, '2K');
   assert.equal(next.defaults.width, 1024);
+});
+
+test('both image selectors use only the image library and toggle a preset off on repeat', () => {
+  for (const codex of [false, true]) {
+    const client = loadClient();
+    const preset = { id: 'mine', name: '我的图片', content: '描绘 {prompt}' };
+    let store = storeFixture();
+    store.defaults = { ...store.defaults, promptPresets: { image: [preset],
+      audio: [{ ...preset, name: '我的音频' }], video: [] } };
+    const page = () => client.render(client.h(codex ? client.__test.CodexImageSeat : client.__test.OfficialImageSeat, {
+      t: ct, store, setStore(next) { store = next; }, qualitySpec: railSpec
+    }), codex ? seed({ open: true, pane: 'models', view: 2, subProvider: '__presets' })
+      : new Map([[0, true], [1, 'promptOptimization']]));
+    const row = () => collectType(page(), 'button').find((node) => collectText(node).includes(preset.name));
+    assert.ok(!collectText(page()).includes('我的音频'));
+    row().props.onClick();
+    assert.equal(store.defaults.promptPresetId, preset.id);
+    assert.equal(row().props['aria-checked'], true);
+    row().props.onClick();
+    assert.equal(store.defaults.promptPresetId, undefined);
+    assert.equal(store.defaults.promptOptimization, false);
+    assert.equal(store.defaults.promptPresets.audio[0].name, '我的音频');
+  }
 });

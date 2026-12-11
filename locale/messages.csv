@@ -133,7 +133,13 @@ seat.menuModel,"模型","Model","モデル","Modelo","Modèle","Modell","Мод�
 seat.chooseModel,"切换模型","Switch model","モデルを切り替え","Cambiar modelo","Changer de modèle","Modell wechseln","Сменить модель","Trocar modelo"
 seat.menuQuality,"质量","Quality","画質","Calidad","Qualité","Qualität","Качество","Qualidade"
 seat.menuSize,"尺寸","Size","サイズ","Tamaño","Taille","Größe","Размер","Tamanho"
-seat.menuPromptOptimization,"提示词优化","Prompt optimization","プロンプト最適化","Optimización de prompts","Optimisation du prompt","Prompt-Optimierung","Оптимизация промпта","Otimização de prompt"
+seat.menuPromptOptimization,提示词预设,Prompt presets,プロンプトプリセット,Preajustes de prompt,Préréglages de prompt,Prompt-Vorlagen,Шаблоны промптов,Predefinições de prompt
+seat.aiOptimize,AI自动优化,AI auto-optimize,AI自動最適化,Optimización automática con IA,Optimisation automatique par IA,Automatische KI-Optimierung,Автооптимизация ИИ,Otimização automática por IA
+seat.editPromptPresets,编辑提示词预设,Edit prompt presets,プリセットを編集,Editar preajustes,Modifier les préréglages,Prompt-Vorlagen bearbeiten,Редактировать шаблоны,Editar predefinições
+seat.addPromptPreset,新增预设,Add preset,プリセットを追加,Añadir preajuste,Ajouter un préréglage,Vorlage hinzufügen,Добавить шаблон,Adicionar predefinição
+seat.presetName,预设名,Preset name,プリセット名,Nombre del preajuste,Nom du préréglage,Vorlagenname,Название шаблона,Nome da predefinição
+seat.presetPlaceholderHelp,用 {slot} 标记需要模型填写的位置。不含占位符时直接使用预设全文。,Use {slot} where the model should add text. Without it the preset is used as written.,モデルが記入する位置に {slot} を入れてください。省略するとプリセットをそのまま使います。,Usa {slot} donde el modelo deba añadir texto. Sin él se usa el preajuste tal cual.,Placez {slot} là où le modèle doit ajouter du texte. Sans ce marqueur le préréglage est utilisé tel quel.,Mit {slot} markieren Sie die Stelle für den Modelltext. Ohne Platzhalter wird die Vorlage unverändert verwendet.,Вставьте {slot} в место для текста модели. Без него шаблон используется как есть.,Use {slot} onde o modelo deve inserir texto. Sem ele a predefinição é usada como está.
+seat.presetContent,预设内容,Preset content,プリセット内容,Contenido del preajuste,Contenu du préréglage,Vorlageninhalt,Содержимое шаблона,Conteúdo da predefinição
 seat.promptOptimizationUsage,"用量更多","Uses more quota","使用量が増えます","Usa más cuota","Consomme plus de quota","Verbraucht mehr Kontingent","Расходует больше квоты","Usa mais cota"
 seat.notSelected,"未选择","Not selected","未選択","Sin seleccionar","Non sélectionné","Nicht ausgewählt","Не выбрано","Não selecionado"
 seat.on,"开","On","オン","Activado","Activé","Ein","Вкл.","Ativado"
@@ -151,6 +157,7 @@ seat.choose,"选择生图模型","Choose an image model","画像生成モデル�
 seat.triggerAria,"生图模型：{model}","Image model: {model}","画像生成モデル：{model}","Modelo de imagen: {model}","Modèle d'image : {model}","Bildmodell: {model}","Модель изображений: {model}","Modelo de imagem: {model}"
 seat.triggerAriaQuality,"生图模型：{model}，质量 {quality}","Image model: {model}, quality {quality}","画像生成モデル：{model}、画質 {quality}","Modelo de imagen: {model}, calidad {quality}","Modèle d'image : {model}, qualité {quality}","Bildmodell: {model}, Qualität {quality}","Модель изображений: {model}, качество {quality}","Modelo de imagem: {model}, qualidade {quality}"
 seat.settingsAria,"生图设置","Image settings","画像生成設定","Ajustes de imagen","Paramètres d'image","Bildeinstellungen","Настройки изображений","Configurações de imagem"
+seat.settings,"设置","Settings","設定","Ajustes","Réglages","Einstellungen","Настройки","Configurações"
 seat.moreSettings,"其他设置","More settings","その他の設定","Más ajustes","Autres réglages","Weitere Einstellungen","Другие настройки","Mais ajustes"
 seat.outputLimit,"限制生成数量","Limit output count","生成数を制限","Limitar la cantidad de resultados","Limiter le nombre de résultats","Ausgabeanzahl begrenzen","Ограничить число результатов","Limitar quantidade de resultados"
 seat.outputLimitHelp,"按用户要求的成品份数限制生成和编辑请求。","Limit generation and editing requests to the number of outputs the user requested.","ユーザーが指定した成果物の数まで生成や編集を許可します。","Limita las solicitudes de generación y edición a la cantidad de resultados pedida por el usuario.","Limite les demandes de génération et de modification au nombre de résultats demandé par l’utilisateur.","Begrenzt Erstellungs- und Bearbeitungsanfragen auf die vom Nutzer gewünschte Anzahl an Ergebnissen.","Ограничивает запросы на создание и редактирование числом результатов, которое запросил пользователь.","Limita os pedidos de geração e edição à quantidade de resultados solicitada pelo usuário."
@@ -159,7 +166,7 @@ seat.proactiveReadHelp,"允许模型按需读取你上传的素材。","Allow th
 seat.qualityUnsupported,"此模型未提供质量档位","This model has no quality levels","このモデルには画質レベルがありません","Este modelo no ofrece niveles de calidad","Ce modèle n'expose pas de niveaux de qualité","Dieses Modell bietet keine Qualitätsstufen","У этой модели нет уровней качества","Este modelo não oferece níveis de qualidade"
 seat.qualityWarning,"更快消耗使用额度","Consumes usage quota faster","使用量を早く消費します","Consume la cuota más rápido","Consomme le quota plus vite","Verbraucht das Kontingent schneller","Быстрее расходует квоту","Consome a cota mais rápido"
 seat.levelsCount,"{count} 档","{count} levels","{count} 段階","{count} niveles","{count} niveaux","{count} Stufen","{count} уровней","{count} níveis"
-seat.sizeTitle,"尺寸","Size","サイズ","Tamaño","Taille","Größe","Размер","Tamanho"
+seat.sizeTitle,"尺寸设置","Size settings","サイズ設定","Ajustes de tamaño","Réglages de taille","Größeneinstellungen","Настройки размера","Configurações de tamanho"
 seat.back,"返回","Back","戻る","Volver","Retour","Zurück","Назад","Voltar"
 seat.modelAutoHint,"让模型自己挑一个","Let the model pick one","モデルに任せる","Deja que el modelo elija","Laissez le modèle choisir","Das Modell wählen lassen","Пусть модель выберет","Deixe o modelo escolher"
 errors.loadConfig,"读取生图配置失败：HTTP {status}","Could not load image settings: HTTP {status}","画像設定を読み込めませんでした：HTTP {status}","No se pudo cargar la configuración de imagen: HTTP {status}","Impossible de charger les paramètres d'image : HTTP {status}","Bildeinstellungen konnten nicht geladen werden: HTTP {status}","Не удалось загрузить настройки изображений: HTTP {status}","Não foi possível carregar as configurações de imagem: HTTP {status}"
