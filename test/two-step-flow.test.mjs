@@ -742,7 +742,7 @@ for (const kind of ['generate', 'edit']) {
 
     userRequest();
     await assert.rejects(tool.execute({ ...args, model: next.providers[0].models[0] }, { ...exec, callId: 'stale-model' }), {
-      code: 'image_settings_mismatch', message: /生图配置不匹配（未提交）.*用户明确允许重试.*refresh/
+      code: 'image_settings_mismatch', message: /生图配置不匹配（未提交）.*refresh.*纠正参数/
     });
     assert.equal(calls.length, 1, 'old tool arguments are rejected before submitting');
 
@@ -750,7 +750,6 @@ for (const kind of ['generate', 'edit']) {
     assert.equal(full.model, next.active.model);
     assert.equal(full.revision, changed.settings.revision);
     assert.equal(full.changes, undefined);
-    userRequest();
     const recovered = await tool.execute(args, { ...exec, callId: 'repaired' });
     assert.equal(recovered.model, full.model);
     assert.equal(calls.length, 2, 'the corrected call submits once');

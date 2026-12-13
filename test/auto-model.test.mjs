@@ -117,12 +117,13 @@ test('a failed Auto edit offers only later editable models and waits for a user 
     return true;
   });
   await assert.rejects(edit.execute({ ...args, model: 'C' }, exec), /已经尝试过/);
-  assert.deepEqual(attempts, ['B']);
+  await assert.rejects(edit.execute({ ...args, model: 'B', prompt: 'Use a blue background' }, exec), /还可重试 2 次/);
+  assert.deepEqual(attempts, ['B', 'B']);
   userRequest();
   assert.equal((await edit.execute({ ...args, model: 'E' }, exec)).model, 'E');
   userRequest();
   await assert.rejects(edit.execute({ ...args, model: 'F' }, exec), /Auto 模型 F .*没有后续兼容模型/);
-  assert.deepEqual(attempts, ['B', 'E', 'F']);
+  assert.deepEqual(attempts, ['B', 'B', 'E', 'F']);
 });
 
 test('auto mode without a model argument is an error, not a silent guess', async (t) => {

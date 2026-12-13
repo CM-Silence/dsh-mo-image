@@ -155,7 +155,7 @@ test('changing the output limit updates the current session and controls submiss
 });
 
 test('a blocked output directory rejects before submission and the same call can be retried after repair', async (t) => {
-  const { generate, exec, posts, userRequest } = await harness(t);
+  const { generate, exec, posts } = await harness(t);
   const out = path.join(exec.agent.session.header.cwd, 'generated-images');
   writeFileSync(out, 'an existing file blocks the output directory');
   const args = { prompt: 'a cat' };
@@ -168,10 +168,36 @@ test('a blocked output directory rejects before submission and the same call can
   assert.equal(posts().length, 0);
 
   rmSync(out);
-  userRequest();
   const result = await generate.execute(args, exec);
   assert.equal(posts().length, 1);
   assert.deepEqual(readdirSync(out), [path.basename(result.path)]);
+});
+
+test('only three adjusted image calls can follow a rejected submission, even with fresh call IDs', async (t) => {
+  const { generate, exec } = await harness(t);
+  const prompts = [];
+  globalThis.fetch = async (_url, init) => {
+    prompts.push(JSON.parse(init.body).prompt);
+    return new Response('invalid input', { status: 400 });
+  };
+  const call = (prompt) => generate.execute({ prompt }, { ...exec, callId: prompt });
+  for (const prompt of ['original', 'one', 'two', 'three']) {
+    await assert.rejects(call(prompt), { submissionState: 'rejected', status: 400 });
+  }
+  await assert.rejects(call('extra'), /3 次重试已用完/);
+  assert.deepEqual(prompts, ['original', 'one', 'two', 'three']);
+});
+
+test('an ambiguous submission stays locked for new call IDs', async (t) => {
+  const { generate, exec } = await harness(t);
+  let posts = 0;
+  globalThis.fetch = async () => {
+    posts++;
+    return new Response('upstream unavailable', { status: 503 });
+  };
+  await assert.rejects(generate.execute({ prompt: 'a cat' }, exec), { submissionState: 'unknown' });
+  await assert.rejects(generate.execute({ prompt: 'a fox' }, { ...exec, callId: 'extra' }), /不能重复提交/);
+  assert.equal(posts, 1);
 });
 
 test('saved output uses the image bytes when an upstream data URL mislabels the format', async (t) => {
@@ -355,6 +381,7 @@ test('Auto resumes an accepted job after a local save failure with only one subm
 
   rmSync(path.join(work, 'generated-images'));
   blockSave = false;
+  await assert.rejects(generate.execute({ prompt: 'a fox', model: 'flux-2-pro' }, { ...exec, callId: 'another' }), /不能重复提交/);
   const result = await generate.execute({ resume_job_id: jobId }, { ...exec, callId: 'bfl-resume' });
   assert.equal(result.jobId, jobId);
   assert.deepEqual(readFileSync(result.path), Buffer.from(PNG_1PX, 'base64'));
