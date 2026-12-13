@@ -29,12 +29,12 @@ function loadClient(markers = {}) {
           ? overrides.get(index)
           : (typeof initial === 'function' ? initial() : initial);
       }
-      return [hooks[index], () => {}];
+      return [hooks[index], (next) => markers.onStateChange?.(index, next)];
     },
     useEffect(fn) { hooks[hookIndex++] = fn; },
     useLayoutEffect(fn) { hooks[hookIndex++] = fn; },
     useMemo(fn) { hookIndex++; return fn(); },
-    useCallback(fn) { hookIndex++; return fn(); },
+    useCallback(fn) { hookIndex++; return fn; },
     useRef(value) {
       const index = hookIndex++;
       if (!(index in hooks)) hooks[index] = { current: value };
@@ -192,8 +192,9 @@ const messages = {
   'seat.moreSettings': '其他设置',
   'seat.outputLimit': '限制生成数量',
   'seat.proactiveRead': '主动读取',
-  'seat.aiOptimize': 'AI自动优化', 'seat.editPromptPresets': '编辑提示词预设',
-  'seat.menuPromptOptimization': '提示词预设',
+  'seat.aiOptimize': 'AI 提示词优化', 'seat.editPromptPresets': '编辑提示词预设',
+  'seat.promptSettings': '提示词设置', 'seat.menuPromptPresets': '提示词预设',
+  'seat.promptOptimizationHelp': '使用预设时只优化 {slot} 的填入内容。',
   'seat.promptOptimizationUsage': '用量更多',
   'seat.notSelected': '未选择',
   'seat.on': '开',
@@ -779,7 +780,7 @@ test('the size settings page has auto and both sides', () => {
   assert.match(text, /宽/);
   assert.match(text, /高/);
   assert.equal(
-    collectType(tree, 'input').filter((input) => input.props['aria-label'] === ct('seat.menuPromptOptimization')).length,
+    collectType(tree, 'input').filter((input) => input.props['aria-label'] === ct('seat.aiOptimize')).length,
     0,
     'the settings page has no prompt optimization checkbox'
   );
@@ -1023,7 +1024,7 @@ test('the settings menu separates size controls from output and proactive readin
   assert.match(text, /其他设置/);
   assert.doesNotMatch(text, /尺寸设置/);
   assert.equal(
-    collectType(tree, 'input').filter((input) => input.props['aria-label'] === ct('seat.menuPromptOptimization')).length,
+    collectType(tree, 'input').filter((input) => input.props['aria-label'] === ct('seat.aiOptimize')).length,
     0,
     'the settings page has no prompt optimization checkbox'
   );
@@ -1044,8 +1045,9 @@ test('the settings menu separates size controls from output and proactive readin
   assert.equal(typeof reset.props.onPointerEnter, 'function', 'hover shows the instant tip');
 });
 
-test('the preset star opens the menu and selecting AI again turns it off', () => {
-  const client = loadClient();
+test('the star opens prompt settings with a checkbox and a link to the preset list', () => {
+  const state = seed({ open: true, pane: 'quality' });
+  const client = loadClient({ onStateChange: (index, next) => state.set(index, next) });
   let saved = null;
   const tree = client.render(
     client.h(client.__test.CodexImageSeat, {
@@ -1055,14 +1057,14 @@ test('the preset star opens the menu and selecting AI again turns it off', () =>
       qualitySpec: railSpec,
       sessionId: 's1'
     }),
-    seed({ open: true, pane: 'quality' })
+    state
   );
   const star = collectClass(tree, 'cmes-star');
   assert.ok(star.length >= 1, 'the prompt optimization star is rendered');
   const starButton = collectClass(tree, 'cmes-fast')[0];
   assert.ok(starButton, 'the star is the fast-slot button');
   assert.equal(starButton.props.title, undefined, 'the native title is replaced by the instant tip');
-  assert.equal(starButton.props['aria-label'], '提示词预设');
+  assert.equal(starButton.props['aria-label'], '提示词设置');
   assert.equal(starButton.props['aria-haspopup'], 'menu');
   assert.equal(typeof starButton.props.onPointerEnter, 'function');
   const starPath = star[0].children[0].props.d;
@@ -1071,16 +1073,30 @@ test('the preset star opens the menu and selecting AI again turns it off', () =>
   assert.equal(star[0].props.style.display, 'block');
   starButton.props.onClick();
   assert.equal(saved, null);
-  const menu = client.render(client.h(client.__test.CodexImageSeat, {
+  const page = () => client.render(client.h(client.__test.CodexImageSeat, {
     t: ct, store: storeFixture(), setStore(next) { saved = next; }, qualitySpec: railSpec
-  }), seed({ open: true, pane: 'models', view: 2, subProvider: '__presets' }));
-  const automatic = collectType(menu, 'button').find((node) => collectText(node).includes('AI自动优化'));
-  const edit = collectType(menu, 'button').find((node) => collectText(node).includes('编辑提示词预设'));
-  assert.equal(collectType(automatic.children[0], 'svg')[0].props['aria-hidden'], 'true');
+  }), state);
+  const menu = page();
+  const rows = collectClass(collectClass(menu, 'slot2')[0], 'cmes-row');
+  assert.deepEqual(rows.map((row) => collectText(collectClass(row, 'cmes-rowName')[0])[0]), ['AI 提示词优化', '提示词预设']);
+  const automatic = collectType(rows[0], 'input')[0];
+  assert.equal(automatic.props.type, 'checkbox');
+  assert.match(automatic.props['aria-description'], /\{prompt\}/);
+  assert.equal(collectType(rows[0].children[0].children[0], 'svg').length, 0);
+  assert.equal(collectText(rows[1].children[1])[0], '未选择');
+  assert.equal(collectClass(rows[1], 'cmes-rowChev').length, 1);
+  assert.ok(!collectText(menu).includes('编辑提示词预设'));
+  rows[1].props.onClick();
+  const presets = page();
+  const edit = collectType(presets, 'button').find((node) => collectText(node).includes('编辑提示词预设'));
   assert.equal(collectType(edit.children[0], 'circle').length, 1);
-  assert.equal(collectClass(menu, 'cmes-back')[0].props.style, undefined);
-  assert.equal(automatic.props['aria-checked'], true);
-  automatic.props.onClick();
+  assert.ok(!collectText(presets).includes('AI 提示词优化'));
+  const back = collectClass(presets, 'cmes-back')[0];
+  assert.equal(back.props.style, undefined);
+  back.props.onClick();
+  assert.ok(collectText(page()).includes('AI 提示词优化'));
+  assert.equal(automatic.props.checked, true);
+  automatic.props.onChange({ target: { checked: false } });
   assert.equal(saved.defaults.promptOptimization, false);
 });
 
@@ -1191,25 +1207,51 @@ test('the size settings survive the client store round-trip', () => {
   assert.equal(next.defaults.width, 1024);
 });
 
-test('both image selectors use only the image library and toggle a preset off on repeat', () => {
+test('both selectors keep the preset and optimization independent and preserve other media libraries', () => {
   for (const codex of [false, true]) {
-    const client = loadClient();
-    const preset = { id: 'mine', name: '我的图片', content: '描绘 {prompt}' };
+    const state = codex ? seed({ open: true, pane: 'quality' }) : new Map([[0, true], [1, 'home']]);
+    const client = loadClient({ onStateChange: (index, next) => state.set(index, next) });
+    const preset = { id: 'auto', name: '我的图片', content: '描绘 {prompt}' };
+    const fixed = { id: 'fixed', name: '固定全文', content: '描绘一只猫' };
     let store = storeFixture();
-    store.defaults = { ...store.defaults, promptPresets: { image: [preset],
+    store.defaults = { ...store.defaults, promptPresets: { image: [preset, fixed],
       audio: [{ ...preset, name: '我的音频' }], video: [] } };
     const page = () => client.render(client.h(codex ? client.__test.CodexImageSeat : client.__test.OfficialImageSeat, {
       t: ct, store, setStore(next) { store = next; }, qualitySpec: railSpec
-    }), codex ? seed({ open: true, pane: 'models', view: 2, subProvider: '__presets' })
-      : new Map([[0, true], [1, 'promptOptimization']]));
-    const row = () => collectType(page(), 'button').find((node) => collectText(node).includes(preset.name));
+    }), state);
+    const row = (label) => collectType(page(), 'button').find((node) =>
+      node.props['aria-label'] === label || collectText(node).includes(label));
+    const checkbox = () => collectType(page(), 'input').find((node) => node.props['aria-label'] === ct('seat.aiOptimize'));
+    const click = (label) => row(label).props.onClick();
+    click('提示词设置');
+    assert.equal(checkbox().props.checked, true);
+    assert.ok(!collectText(page()).includes(preset.name));
+    click('提示词预设');
     assert.ok(!collectText(page()).includes('我的音频'));
-    row().props.onClick();
+    const labels = collectText(page());
+    assert.ok(labels.indexOf('编辑提示词预设') > labels.indexOf(fixed.name));
+    click(preset.name);
     assert.equal(store.defaults.promptPresetId, preset.id);
-    assert.equal(row().props['aria-checked'], true);
-    row().props.onClick();
-    assert.equal(store.defaults.promptPresetId, undefined);
+    assert.equal(row(preset.name).props['aria-checked'], true);
+    click('返回');
+    assert.ok(collectText(row('提示词预设')).includes(preset.name));
+    assert.equal(checkbox().props.checked, true);
+    checkbox().props.onChange({ target: { checked: false } });
+    assert.equal(store.defaults.promptPresetId, preset.id);
     assert.equal(store.defaults.promptOptimization, false);
+    checkbox().props.onChange({ target: { checked: true } });
+    click('提示词预设');
+    click(fixed.name);
+    click('返回');
+    assert.equal(checkbox().props.checked, false);
+    assert.equal(checkbox().props.disabled, true);
+    assert.equal(store.defaults.promptOptimization, true);
+    click('提示词预设');
+    click(fixed.name);
+    assert.equal(store.defaults.promptPresetId, undefined);
+    click('返回');
+    assert.equal(checkbox().props.checked, true);
+    assert.equal(checkbox().props.disabled, false);
     assert.equal(store.defaults.promptPresets.audio[0].name, '我的音频');
   }
 });

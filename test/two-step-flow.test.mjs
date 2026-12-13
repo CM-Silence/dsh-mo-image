@@ -759,10 +759,11 @@ for (const kind of ['generate', 'edit']) {
 test('a fixed preset supplies the image prompt and edits to its content trigger a settings delta', async (t) => {
   const cfg = config();
   const preset = { id: 'p-night', name: '夜景', content: '第一行。\n第二行。' };
-  Object.assign(cfg.defaults, { promptPresets: [preset], promptPresetId: preset.id, promptOptimization: false });
+  Object.assign(cfg.defaults, { promptPresets: [preset], promptPresetId: preset.id, promptOptimization: true });
   const { settings, generate, edit, exec, calls, home, userRequest } = await harness(t, cfg);
   const initial = await settings.execute({}, exec);
   assert.equal(initial.promptPreset.name, preset.name);
+  assert.equal(initial.promptOptimization, false);
   assert.match(initial.hint, /省略 prompt/);
   await generate.execute({}, exec);
   assert.equal(JSON.parse(calls[0].init.body).prompt, preset.content);
@@ -783,9 +784,19 @@ test('a fixed preset supplies the image prompt and edits to its content trigger 
   userRequest();
   const changed = await generate.execute({}, { ...exec, callId: 'template-change' });
   assert.equal(changed.settings.changes.promptPreset.template, preset.content);
+  assert.equal(changed.settings.changes.promptOptimization, true);
+  assert.match(changed.settings.changes.hint, /只优化填入内容/);
+  assert.match(changed.note, /只优化填入内容/);
   await assert.rejects(generate.execute({ prompt: '  ' }, exec), /\{prompt\}/);
   userRequest();
   const fill = '白猫 $& {prompt}';
   await generate.execute({ prompt: fill }, exec);
   assert.equal(JSON.parse(calls.at(-1).init.body).prompt, '主体：' + fill + '\n倒影：' + fill);
+  cfg.defaults.promptOptimization = false;
+  writeFileSync(path.join(home, 'mo-image', 'config.json'), JSON.stringify(cfg));
+  userRequest();
+  const off = await generate.execute({ prompt: '白猫' }, { ...exec, callId: 'opt-out' });
+  assert.equal(off.settings.changes.promptOptimization, false);
+  assert.equal(off.settings.changes.promptPreset, undefined);
+  assert.match(off.note, /用户原话/);
 });

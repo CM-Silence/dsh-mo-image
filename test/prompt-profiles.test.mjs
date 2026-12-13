@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  resolvePromptProfile, promptSectionText, listPromptProfiles,
+  resolvePromptProfile, promptSectionText, listPromptProfiles, settingsPayload,
   configStateText, CONFIG_STATE_MARKER
 } from '../lib/prompt-profiles.js';
 import { resolveAdapter, prepareGenerate } from '../lib/adapters.js';
@@ -40,6 +40,36 @@ test('empty state contributes no prompt section', () => {
   assert.equal(promptSectionText({ model: '' }), '');
   assert.equal(promptSectionText(null), '');
 });
+
+for (const model of ['auto', 'qwen-image']) {
+  test(model + ' scopes optimization to the preset slot and disables it for fixed text', () => {
+    const preset = { id: 'p', name: '水彩', content: '水彩画，主体 {prompt}' };
+    const defaults = { promptPresets: { image: [preset] }, promptPresetId: preset.id };
+    const state = { model, defaults, promptOptimization: true };
+    const active = settingsPayload(state);
+    assert.equal(active.promptOptimization, true);
+    assert.equal(active.promptPreset.template, preset.content);
+    assert.match(active.hint, /只优化填入内容/);
+    const section = promptSectionText(state, CONFIG_STATE_MARKER);
+    assert.match(section, /\{prompt\}/);
+    assert.match(section, /优化粗略需求/);
+    assert.doesNotMatch(section, /支持 negative prompt/);
+    if (model !== 'auto') {
+      assert.match(section, /Qwen-Image/);
+      assert.match(active.hint, /中文或英文自然语言/);
+    }
+    state.promptOptimization = false;
+    assert.match(settingsPayload(state).hint, /用户原话/);
+    assert.doesNotMatch(promptSectionText(state), /优化粗略需求|生成公式/);
+    state.promptOptimization = true;
+    preset.content = '固定全文';
+    const fixed = settingsPayload(state);
+    assert.equal(fixed.promptOptimization, false);
+    assert.equal(fixed.promptPreset.template, undefined);
+    assert.match(fixed.hint, /省略 prompt/);
+    assert.doesNotMatch(promptSectionText(state), /优化粗略需求|生成公式|只优化填入/);
+  });
+}
 
 test('prompt section forbids judging the image and switching models', () => {
   const on = promptSectionText({ model: 'gpt-image-2.5-flare', promptOptimization: true });

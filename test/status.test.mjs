@@ -185,6 +185,21 @@ test('凭据来源归一成契约里的四种', () => {
   assert.equal(normalizeKeySource(''), '');
 });
 
+test('状态只报告当前预设实际可用的提示词优化', () => {
+  const provider = { id: 'p', models: ['gpt-image-1'], baseUrl: 'https://example.test/v1' };
+  const preset = { id: 'preset', name: '水彩画', content: '湖边的树' };
+  const config = configOf(provider, { providerId: 'p', model: 'gpt-image-1' }, {
+    promptPresets: { image: [preset] }, promptPresetId: preset.id
+  });
+  const status = () => buildImageStatus({ config, key: okKey });
+  assert.equal(status().promptOptimization, false);
+  assert.equal(config.defaults.promptOptimization, true);
+  preset.content = '水彩画 {prompt}';
+  assert.equal(status().promptOptimization, true);
+  config.defaults.promptOptimization = false;
+  assert.equal(status().promptOptimization, false);
+});
+
 test('默认值原样带出，尺寸策略跟随 defaults.auto', () => {
   const provider = { id: 'p11', name: 'X', baseUrl: 'https://x.test/v1', adapter: '', models: ['gpt-image-1'] };
   const picker = buildImageStatus({
