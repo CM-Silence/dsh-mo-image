@@ -5,7 +5,7 @@ import vm from 'node:vm';
 
 import { adapterManifest, localPresetManifest, providerPresetManifest } from '../lib/adapters.js';
 import { normalizeConfig } from '../lib/config-store.js';
-import { resolveConfiguredOutput } from '../lib/provider-operations.js';
+import { outputPresetManifest, resolveConfiguredOutput } from '../lib/provider-operations.js';
 
 const T = {
   'form.route.generate': '文生图',
@@ -47,11 +47,12 @@ const T = {
   'form.keyEnter': '输入 API 密钥',
   'form.providerUnrecognized': '未识别出提供商预设，将使用通用协议配置；如需零配置体验，请从「第三方模型提供商」里选择。',
   'form.operationOutput': '{operation}返回格式',
+  'form.outputPreset.protocol': '跟随协议（{format}）',
   'form.outputPreset.required': '请选择{operation}返回格式。',
   'form.outputPreset.customLegacy': '自定义（来自旧配置）',
   'form.outputPreset.customLegacyHint': '当前值是以前手写的返回配置，原样保留；上面的预设选一个即可覆盖它。'
 };
-const t = (key, params) => (T[key] || key).replace('{operation}', params?.operation ?? '{operation}');
+const t = (key, params) => (T[key] || key).replace('{format}', params?.format ?? '{format}').replace('{operation}', params?.operation ?? '{operation}');
 
 /** 客户端在主清单缺 authModes 时的兜底顺序。 */
 const AUTH_MODES = ['bearer', 'api-key', 'x-key', 'fal-key', 'custom', 'none', 'basic', 'query'];
@@ -197,7 +198,7 @@ function loadClient({
     h: React.createElement,
     setCatalog() { api.__test.applyCatalog({
       adapters, providerPresets: providerPresets, localPresets: localPresets, capabilities: [],
-      outputPresets: ['auto', 'openai', 'binary', 'task-json']
+      outputPresets: outputPresetManifest()
     }); },
     form() { return api.__test.ImageProviderForm; }
   };
@@ -248,6 +249,21 @@ function preorder(node, out = []) {
   for (const child of node.children || []) preorder(child, out);
   return out;
 }
+
+test('文生图和图生图的跟随协议选项显示对应返回格式', () => {
+  for (const [adapter, label] of [['openai-images', 'OpenAI Images'], ['comfyui', 'ComfyUI']]) {
+    const client = loadClient();
+    client.setCatalog();
+    const form = renderForm(client, { id: 'p1', name: 'Gateway', baseUrl: 'https://example.test', presetId: '', adapter, models: ['m'] });
+    const selects = collect(form, node => node.props['data-mo-image-output-preset']);
+    assert.equal(selects.length, 2);
+    for (const select of selects) {
+      const options = collect(select, node => node.type === 'option');
+      assert.equal(options[0].props.value, 'inherit');
+      assert.equal(text(options[0]).join(''), '跟随协议（' + label + '）');
+    }
+  }
+});
 
 function renderForm(client, provider, isNew = false) {
   const Form = client.form();
@@ -401,7 +417,7 @@ test('自定义协议可选返回预设或手写 JSON，未选协议时两个返
       const options = collect(select, (item) => item.type === 'option');
       assert.deepEqual(
         options.map((option) => option.props.value),
-        ['', 'openai', 'binary', 'task-json', 'custom-json']
+        ['', ...outputPresetManifest().filter(id => id !== 'auto'), 'custom-json']
       );
       assert.equal(select.props.value, '');
       assert.equal(text(options[0]).join(''), '未选择');
@@ -2065,6 +2081,11 @@ test('自定义协议的返回格式默认只显示文生图和图生图下拉',
   const selects = collect(panel, (item) => item.type === 'select' && item.props['data-mo-image-output-preset']);
   assert.deepEqual(selects.map((item) => item.props['data-mo-image-output-preset']).sort(), ['edit', 'generate'],
     '文生图与图生图两个下拉都在');
+  for (const select of selects) {
+    const options = collect(select, (item) => item.type === 'option');
+    for (const { id } of adapterManifest()) assert.ok(options.some(item => item.props.value === id), id);
+    assert.equal(text(options.find(item => item.props.value === 'comfyui')).join(''), 'ComfyUI');
+  }
   const selectRow = ancestorsOf(panel, selects[0])
     .find((item) => item.props && item.props.style && item.props.style.gridTemplateColumns);
   assert.ok(selectRow, '两个下拉要有一个横向排布的父容器');

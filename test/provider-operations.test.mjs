@@ -6,8 +6,22 @@ import os from 'node:os';
 import path from 'node:path';
 import { apply, callImageApi } from '../lib/index.js';
 import { normalizeConfig } from '../lib/config-store.js';
-import { detectProtocolStart, fitSize, providerPresetManifest, resolveAdapter } from '../lib/adapters.js';
-import { normalizeOperations, outputPresetManifest } from '../lib/provider-operations.js';
+import { adapterManifest, detectProtocolStart, fitSize, providerPresetManifest, resolveAdapter } from '../lib/adapters.js';
+import { normalizeOperations, outputPresetManifest, resolveConfiguredOutput } from '../lib/provider-operations.js';
+
+test('每个生图协议及万相多模态变体都有等价的显式返回格式', () => {
+  const presets = outputPresetManifest();
+  for (const { id } of adapterManifest()) {
+    assert.ok(presets.includes(id), id);
+    const adapter = resolveAdapter({ adapter: id }, 'm');
+    assert.equal(resolveConfiguredOutput(id), adapter.output, id);
+  }
+  const wan = resolveAdapter({ adapter: 'dashscope-wanx' }, 'wan2.7-image-pro');
+  assert.ok(presets.includes('dashscope-wanx-multimodal'));
+  assert.equal(resolveConfiguredOutput('dashscope-wanx-multimodal'), wan.output);
+  assert.equal(resolveConfiguredOutput(['openai-images', 'binary']).length, 5);
+  assert.throws(() => resolveConfiguredOutput(['openai-images', 'openai-images', 'binary']), /8/);
+});
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=';
 const json = (data, status = 200) => Response.json(data, { status });
