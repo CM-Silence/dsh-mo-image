@@ -29,7 +29,7 @@ const DEFAULT_PRESETS = [
 /** A stateful React stand-in, so clicks and drags re-render the settings section. */
 function createHarness({
   config, modelsResponse = FETCHED, adapters = DEFAULT_ADAPTERS, primitives = null,
-  presets = DEFAULT_PRESETS, legacyWebView = false, islandForm, configReadFailures = 0
+  presets = DEFAULT_PRESETS, legacyWebView = false, islandForm, configReadFailures = 0, onConfigWrite
 } = {}) {
   let loaded = null;
   let dirty = false;
@@ -108,6 +108,10 @@ function createHarness({
       if (url === '/api/mo-image/config' && method === 'GET' && configReadFailures > 0) {
         configReadFailures--;
         return Response.json({ error: 'Configuration unavailable' }, { status: 503 });
+      }
+      if (url === '/api/mo-image/config' && method === 'POST' && onConfigWrite) {
+        const response = await onConfigWrite();
+        if (response) return response;
       }
       // 保存走的是「服务端回写一份权威配置」那条路：回的是**刚发上去的**那份，
       // 不是打开页面时的旧配置——否则保存后的列表看起来什么都没发生。
@@ -545,6 +549,102 @@ test('arrow keys on the drag handle move a row without a pointer', async () => {
   modelRows(edited)[1].handle.props.onKeyDown(fakeEvent({ key: 'ArrowUp' }));
   const tree = harness.renderRoot();
   assert.deepEqual(modelRows(tree).map((row) => row.id), ['beta-model', 'alpha-model']);
+});
+
+function configWrites(harness) {
+  return harness.fetchCalls.filter(({ url, method }) => url === '/api/mo-image/config' && method === 'POST')
+    .map(({ body }) => JSON.parse(body).config);
+}
+
+test('save waits for confirmation, ignores repeated clicks and keeps the draft on failure', async () => {
+  let finish;
+  const { harness, tree } = await openProviderEditor(baseConfig(), {
+    onConfigWrite: () => finish ? null : new Promise((resolve) => { finish = resolve; })
+  });
+  modelRows(tree)[0].nameInput.props.onChange({ target: { value: 'My draft' } });
+  const save = findButton(harness.renderRoot(), 'Save').props.onClick;
+  const first = save();
+  await save();
+  await settle();
+  assert.equal(configWrites(harness).length, 1);
+  assert.equal(findButton(harness.renderRoot(), 'Saving…').props.disabled, true);
+  finish(Response.json({ error: 'Write failed' }, { status: 503 }));
+  await first;
+  const failed = harness.renderRoot();
+  assert.equal(findAll(failed, (node) => node.props.role === 'alert').length, 1);
+  assert.equal(modelRows(failed)[0].name, 'My draft');
+  await findButton(failed, 'Save').props.onClick();
+  assert.equal(configWrites(harness)[1].providers[0].names['alpha-model'], 'My draft');
+  assert.equal(findButton(harness.renderRoot(), 'Save'), null);
+});
+
+test('a failed delete keeps the provider visible and preserves another open editor', async () => {
+  const config = baseConfig();
+  config.providers.push({ ...config.providers[0], id: 'p2', name: 'Backup' });
+  let finish;
+  const { harness, tree } = await openProviderEditor(config, {
+    onConfigWrite: () => finish ? null : new Promise((resolve) => { finish = resolve; })
+  });
+  modelRows(tree)[0].nameInput.props.onChange({ target: { value: 'Unsubmitted' } });
+  const deleteButton = () => findAll(harness.renderRoot(), (node) => node.props['data-mo-image-delete-provider'] === 'p2')[0];
+  const remove = () => {
+    deleteButton().props.onClick();
+    findButton(harness.renderRoot(), 'Delete Backup').props.onClick();
+  };
+  remove();
+  await settle();
+  assert.equal(deleteButton().props.disabled, true);
+  finish(Response.json({ error: 'Delete failed' }, { status: 503 }));
+  await settle();
+  assert.ok(deleteButton());
+  assert.equal(findAll(harness.renderRoot(), (node) => node.props.role === 'alert').length, 1);
+  remove();
+  await settle();
+  assert.equal(deleteButton(), undefined);
+  assert.equal(modelRows(harness.renderRoot())[0].name, 'Unsubmitted');
+});
+
+test('a custom provider with only whitespace for its API address cannot be saved', async () => {
+  const config = baseConfig();
+  const baseUrl = 'https://example.org/v1';
+  Object.assign(config.providers[0], { presetId: '', baseUrl });
+  const { harness, tree } = await openProviderEditor(config);
+  findAll(tree, (node) => node.type === 'input' && node.props.value === baseUrl)[0].props.onChange({ target: { value: '  ' } });
+  await findButton(harness.renderRoot(), 'Save').props.onClick();
+  assert.match(textOf(harness.renderRoot()).join(''), /Enter the API address/);
+  assert.deepEqual(configWrites(harness), []);
+});
+
+test('model names follow their row through duplicate IDs, blank IDs and reordering', async () => {
+  const config = baseConfig();
+  config.providers[0].names['beta-model'] = 'Beta';
+  const { harness } = await openProviderEditor(config);
+  const rows = () => modelRows(harness.renderRoot());
+  const rename = (index, value) => rows()[index].idInput.props.onChange({ target: { value } });
+  rename(0, 'beta-model');
+  assert.deepEqual(rows().map((row) => row.name), ['Alpha', 'Beta']);
+  rename(0, '');
+  rename(1, '');
+  rows()[1].handle.props.onKeyDown(fakeEvent({ key: 'ArrowUp' }));
+  rename(0, 'second');
+  rename(1, 'first');
+  await findButton(harness.renderRoot(), 'Save').props.onClick();
+  const saved = configWrites(harness)[0].providers[0];
+  assert.deepEqual(saved.models, ['second', 'first']);
+  assert.deepEqual(saved.names, { first: 'Alpha', second: 'Beta' });
+});
+
+test('auto selection falls back to a usable provider after cleaning empty and reserved model IDs', async () => {
+  const config = baseConfig({ active: { providerId: 'p1', model: 'auto' } });
+  config.providers.push({ ...config.providers[0], id: 'p2', models: ['backup'] });
+  const { harness } = await openProviderEditor(config);
+  for (const [index, value] of [' auto ', '   '].entries()) {
+    modelRows(harness.renderRoot())[index].idInput.props.onChange({ target: { value } });
+  }
+  await findButton(harness.renderRoot(), 'Save').props.onClick();
+  const saved = configWrites(harness)[0];
+  assert.deepEqual(saved.providers[0].models, []);
+  assert.deepEqual(saved.active, { providerId: 'p2', model: 'backup' });
 });
 
 function rowTags(tree) {

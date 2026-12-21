@@ -1323,7 +1323,7 @@ test('这次只动编辑页：新增的三条入口布局保持原样（第三�
   assert.ok(insideOf(catalogAdvanced, catalogDirectory), '第三方：模型目录收在「自定义设置」里');
   // 输入框就两个：常显的密钥 + 折叠区里的地址。多一个就是这条入口被顺手改了（比如加了显示名称）。
   assert.deepEqual(collect(catalogNode, (n) => n.type === 'input').map((n) => n.props.type || 'text'),
-    ['password', 'text'], '第三方：密钥常显 + 折叠区里的地址，显示名称来自预设（不单独出输入框）');
+    ['password', 'url'], '第三方：密钥常显 + 折叠区里的地址，显示名称来自预设（不单独出输入框）');
 
   // 本地：部署器 + 显示名称 + 密钥常显；地址 / 模型目录在「自定义设置」里。
   const localClient = loadClient({ preserveFormState: true, localPresets: LOCAL_DEPLOYER_FIXTURE });
