@@ -70,6 +70,89 @@ async function generate(provider) {
 
 const GEN = 'https://gateway.test/v1/images/generations';
 
+const POLL = 'https://gateway.test/v1/tasks/retry-image';
+const CDN = 'https://cdn.test/retry.png';
+
+function runTask(kind, hooks, signal = new AbortController().signal) {
+  const provider = gateway();
+  const images = kind === 'edit'
+    ? [{ buffer: Buffer.from(PNG_1PX, 'base64'), contentType: 'image/png', filename: 'ref.png' }] : undefined;
+  return callImageApi(kind, resolveAdapter(provider, 'm'), provider, {
+    model: 'm', prompt: 'hi', fitted, images
+  }, signal, hooks);
+}
+
+for (const kind of ['generate', 'edit']) {
+  test(kind + ' retries only the original task, resetting the counter on a valid state', async (t) => {
+    const submit = kind === 'edit' ? 'https://gateway.test/v1/images/edits' : GEN;
+    const progress = [];
+    const downloadProgress = [];
+    const calls = stub(t, {
+      [submit]: jsonResponse({ task_id: 'retry-image' }),
+      [POLL]: count => {
+        if (count === 1) throw new TypeError('fetch failed');
+        if (count === 2) return jsonResponse({}, 429);
+        if (count === 3) return new Response('{"status":');
+        if (count <= 5) return jsonResponse({}, 503);
+        if (count === 6) return jsonResponse({ status: 'RUNNING', images: [CDN] });
+        if (count === 7) return jsonResponse({ status: 'SUCCEEDED' });
+        return jsonResponse({ status: 'SUCCEEDED', images: [CDN] });
+      },
+      [CDN]: count => {
+        downloadProgress.push(progress.at(-1));
+        return count === 1 ? jsonResponse({}, 404) : count === 2 ? jsonResponse({}, 503) : pngResponse();
+      }
+    });
+    const result = await runTask(kind, { onPollRetry: (n, max) => progress.push(n + '/' + max) });
+    assert.deepEqual(result.bytes, Buffer.from(PNG_1PX, 'base64'));
+    assert.deepEqual(progress, ['1/5', '2/5', '3/5', '4/5', '5/5', '0/5', '1/5', '0/5']);
+    assert.deepEqual(downloadProgress, ['0/5', '0/5', '0/5']);
+    assert.equal(calls.filter(call => call.url === submit).length, 1);
+    assert.equal(calls.filter(call => call.url === POLL).length, 8);
+    assert.equal(calls.filter(call => call.url === CDN).length, 3);
+  });
+}
+
+test('five failed retries leave an accepted image task resumable', async (t) => {
+  const calls = stub(t, {
+    [GEN]: jsonResponse({ task_id: 'retry-image' }),
+    [POLL]: () => jsonResponse({}, 503)
+  });
+  const journal = { create: async () => ({ id: 'local' }), update: async () => true };
+  await assert.rejects(runTask('generate', { journal }), error => {
+    assert.equal(error.resumable, true);
+    assert.equal(error.phase, 'poll');
+    assert.match(error.message, /5\/5.*resume_job_id=local/);
+    return true;
+  });
+  assert.deepEqual(calls.map(call => call.url), [GEN, ...Array(6).fill(POLL)]);
+});
+
+test('async image download has its own retry limit and never submits or polls again', async (t) => {
+  const calls = stub(t, {
+    [GEN]: jsonResponse({ task_id: 'retry-image' }),
+    [POLL]: jsonResponse({ status: 'SUCCEEDED', images: [CDN] }),
+    [CDN]: () => jsonResponse({}, 503)
+  });
+  await assert.rejects(runTask('generate'), { phase: 'download', status: 503 });
+  assert.deepEqual(calls.map(call => call.url), [GEN, POLL, ...Array(4).fill(CDN)]);
+});
+
+test('cancelling a retry clears the tool title and stops polling', async (t) => {
+  const calls = stub(t, {
+    [GEN]: jsonResponse({ task_id: 'retry-image' }),
+    [POLL]: () => jsonResponse({}, 429)
+  });
+  const controller = new AbortController();
+  const progress = [];
+  await assert.rejects(runTask('generate', { onPollRetry(n) {
+    progress.push(n);
+    if (n) controller.abort();
+  } }, controller.signal), { code: 'cancelled' });
+  assert.deepEqual(progress, [1, 0]);
+  assert.deepEqual(calls.map(call => call.url), [GEN, POLL]);
+});
+
 /* ------------------------------------------------ 形态一：直接出图（同步） */
 
 test('直接出图：data.0.b64_json → 字节，不下载也不轮询', async (t) => {

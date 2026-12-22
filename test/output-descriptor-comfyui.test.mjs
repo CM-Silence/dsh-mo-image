@@ -5,7 +5,7 @@
  *   1. **两跳**：`/prompt` 拿 `prompt_id` → 轮询 `/history/{prompt_id}` → 结果不是 URL，
  *      是 `{filename, subfolder, type}` 三个字段再拼 `/view?…`（相对 URL + 查询串默认值）；
  *   2. **路径里的运行时动态键**：`payload[promptId]`（结果路径的键来自提交响应）；
- *   3. **完成信号是「键出现」而不是状态词**：轮询中 404 = 继续，其它非 2xx = 立即失败；
+ *   3. **完成信号是「键出现」**：404 或明确的运行中状态继续等待，临时服务错误可重试；
  *   4. **退避曲线**：1s 起步、×1.15–1.3 抖动、5s 封顶（`task` 只有固定 `intervalMs`）。
  * 另外执行失败时要从 `status.messages` 里挖 `execution_error` 的人话原因。
  *
@@ -172,7 +172,21 @@ test('comfyui：轮询 404 视为「还没好」继续问，不是失败', async
   assert.equal(calls.filter((call) => call.url.endsWith('/history/prompt-1')).length, 2, '404 之后又问了一次');
 });
 
-test('comfyui：轮询非 404 的 HTTP 错误立即失败', async (t) => {
+test('comfyui：临时故障和提前出现的 history 不会导致重复提交或误报失败', async (t) => {
+  const calls = withStub(t, [
+    () => jsonResponse({}, 503),
+    history({}, { status_str: 'running', completed: false }),
+    history({}, { completed: false }),
+    history({}, { status_str: 'success' }),
+    history({ '7': { images: [{ filename: 'late.png', type: 'output' }] } }, { status_str: 'success' })
+  ]);
+  const result = await generate();
+  assert.deepEqual(result.bytes, Buffer.from(PNG_1PX, 'base64'));
+  assert.equal(calls.filter(call => call.url.endsWith('/prompt')).length, 1);
+  assert.equal(calls.filter(call => call.url.endsWith('/history/prompt-1')).length, 5);
+});
+
+test('comfyui：明确的 QueueError 立即失败', async (t) => {
   withStub(t, [() => jsonResponse({ error: { code: 'QueueError', message: 'boom' } }, 500)]);
   await assert.rejects(() => generate(), (error) => {
     assert.equal(error.message, 'ComfyUI 查询任务失败：HTTP 500：[QueueError] boom');
@@ -194,7 +208,7 @@ test('comfyui：output 是 task 描述符，四个新字段逐个钉住', () => 
   // 完成信号：不是状态词，是「那一层运行时键出现」。
   assert.equal(output.completeWhen, 'key');
   assert.deepEqual(output.dynamicKey, { from: 'taskId' });
-  assert.equal(output.statusPath, 'status.status_str', '状态词只用来认「完成但失败」');
+  assert.equal(output.statusPath, 'status.status_str', '状态词用于识别失败与仍在执行的任务');
   assert.deepEqual(output.success, [], '没有成功词可等');
   assert.deepEqual(output.failure, ['error']);
   // 失败原因：既有的 failureMessagePath，路径写到 status.messages 里的 execution_error。

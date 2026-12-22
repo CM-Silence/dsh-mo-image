@@ -129,12 +129,12 @@ test('apply registers tools, the prompt section and runtime skills', async (t) =
     assert.ok(editingSkill.content.includes(word));
   }
   assert.match(generationSkill.description, /提示词/);
-  assert.equal(routes.length, 8);
+  assert.equal(routes.length, 9);
   assert.ok(routes.some((route) => route.path === '/api/mo-image/comfy/analyze'),
     'the settings page needs the analyze route to confirm a workflow mapping');
   assert.ok(routes.some((route) => route.path === '/api/mo-image/comfy/params'),
     'the settings page needs the params route to list literal inputs as parameter candidates');
-  assert.deepEqual(routes.map((route) => route.path).sort(), ['/api/mo-image/comfy/analyze', '/api/mo-image/comfy/params', '/api/mo-image/config', '/api/mo-image/detect-model-rule', '/api/mo-image/detect-protocol', '/api/mo-image/models', '/api/mo-image/preview', '/api/mo-image/update']);
+  assert.deepEqual(routes.map((route) => route.path).sort(), ['/api/mo-image/comfy/analyze', '/api/mo-image/comfy/params', '/api/mo-image/config', '/api/mo-image/detect-model-rule', '/api/mo-image/detect-protocol', '/api/mo-image/models', '/api/mo-image/poll-retry', '/api/mo-image/preview', '/api/mo-image/update']);
 
   await t.test('all HTTP routes require DSH admission before entering their handlers', async () => {
     const rejected = {
