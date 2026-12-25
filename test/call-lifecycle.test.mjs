@@ -612,3 +612,42 @@ test('a generic autoAsync gateway job can resume after a restart', async (t) => 
 
 
 
+
+test('生成中断时默认保护已收到的图片，主动读取关闭时只给提示与路径', async (t) => {
+  const { generate, exec } = await harness(t);
+  let sent = false;
+  globalThis.fetch = async () => new Response(new ReadableStream({
+    pull(controller) {
+      if (sent) return controller.error(new Error('connection lost'));
+      sent = true;
+      controller.enqueue(Buffer.from('{"data":[{"b64_json":"' + PNG_1PX));
+    }
+  }), { headers: { 'content-length': '2048' } });
+  const result = await generate.execute({ prompt: 'a cat' }, exec);
+  assert.equal(readFileSync(result.path).toString('base64'), PNG_1PX);
+  assert.deepEqual(generate.output.render({}, result).map(block => block.text), ['生成中断，以下是还原效果', result.path]);
+});
+
+test('关闭生成结果保护时截断响应继续报错', async (t) => {
+  const { home, generate, exec } = await harness(t);
+  const file = path.join(home, 'mo-image', 'config.json');
+  const config = JSON.parse(readFileSync(file));
+  config.defaults.generationProtection = false;
+  writeFileSync(file, JSON.stringify(config));
+  globalThis.fetch = async () => new Response('{"data":[{"b64_json":"' + PNG_1PX);
+  await assert.rejects(generate.execute({ prompt: 'a cat' }, exec));
+});
+
+test('主动读取开启时在还原图片前显示提示', async (t) => {
+  const { home, generate, exec, settings } = await harness(t);
+  const file = path.join(home, 'mo-image', 'config.json');
+  const config = JSON.parse(readFileSync(file));
+  config.defaults.proactiveRead = true;
+  writeFileSync(file, JSON.stringify(config));
+  await settings.execute({ refresh: true }, exec);
+  globalThis.fetch = async () => new Response('data: ' + JSON.stringify({
+    type: 'image_generation.partial_image', b64_json: PNG_1PX
+  }) + '\n', { headers: { 'content-type': 'text/event-stream' } });
+  const result = await generate.execute({ prompt: 'a cat' }, exec);
+  assert.match(generate.output.render({}, result)[0].text, /^生成中断，以下是还原效果\n!\[/);
+});
