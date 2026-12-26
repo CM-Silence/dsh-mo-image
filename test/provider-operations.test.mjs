@@ -342,6 +342,163 @@ async function configure(route, provider, model = provider.models[0]) {
   return result.data;
 }
 
+test('首次正常生图识别预设并落盘，重启后按已选格式读取，未额外生成或改动编辑操作', async t => {
+  const { route, tools, home, saved } = hostFor(t);
+  const calls = stubFetch(t, ({ body }) => {
+    assert.equal(JSON.parse(body).prompt, input.prompt);
+    return json({ data: [{ b64_json: PNG }] });
+  });
+  const config = await configure(route, { ...relay, key: 'private-key', operations: {
+    generate: { path: 'make', body: { count: 1 }, output: 'detect' }, edit: { output: 'detect' }
+  } });
+  const before = config.config.providers[0];
+  assert.equal(calls.length, 0);
+  const result = await tools.get('mo_image_generate').execute({ prompt: input.prompt }, { callId: 'first' });
+  assert.ok(existsSync(result.path));
+  assert.equal(calls.length, 1);
+  const restarted = mount(home, saved);
+  const current = (await restarted.route('config')).data.config.providers[0];
+  assert.equal(current.operations.generate.output, 'openai');
+  before.operations.generate.output = 'openai';
+  assert.deepEqual(current, before);
+  assert.equal(saved.get(current.apiKeyEnv), 'private-key');
+  await restarted.tools.get('mo_image_generate').execute({ prompt: input.prompt }, { callId: 'second' });
+  assert.deepEqual(calls.map(item => [item.method, item.url.pathname]), [['POST', '/api/make'], ['POST', '/api/make']]);
+});
+
+test('内置协议的单模型自动识别会写入可编辑的自定义字段，忽略预览图和输入回显', async t => {
+  const { route, tools } = hostFor(t);
+  const provider = { id: 'p1', name: 'Relay', adapter: 'openai-images', auth: { mode: 'none' },
+    baseUrl: relay.baseUrl, models: ['m', 'sibling'], operations: { generate: { output: 'binary' } },
+    modelOptions: { m: { operations: { generate: { output: 'detect' }, edit: { output: 'binary' } } } } };
+  await configure(route, provider);
+  const calls = stubFetch(t, () => json({ input: { file: 'https://other.invalid/ref.png' },
+    preview: PNG, envelope: { finished: [{ originalPng: PNG }] } }));
+  for (const callId of ['one', 'two']) {
+    const result = await tools.get('mo_image_generate').execute({ prompt: input.prompt }, { callId });
+    assert.equal(readFileSync(result.path).toString('base64'), PNG);
+    const next = (await route('config')).data.config.providers[0];
+    assert.equal(next.operations.generate.output, 'binary');
+    assert.equal(next.modelOptions.m.operations.edit.output, 'binary');
+    assert.equal(next.modelOptions.sibling, undefined);
+    assert.deepEqual(next.modelOptions.m.operations.generate.output, {
+      kind: 'json', requireFinal: true, pick: [{ path: 'envelope.finished.0.originalPng', as: 'base64' }]
+    });
+    assert.ok(!JSON.stringify(next).includes(PNG));
+  }
+  assert.deepEqual(calls.map(item => item.method), ['POST', 'POST']);
+});
+
+test('自定义结果路径只记字段，签名下载地址只用于当前请求', async t => {
+  const { tools, route } = hostFor(t);
+  await configure(route, { ...relay, auth: { mode: 'none' }, operations: { generate: { output: 'detect' } } });
+  const calls = stubFetch(t, ({ method }) => method === 'POST'
+    ? json({ unusual: { delivery: { asset: 'https://cdn.invalid/render.png?sig=not-for-config' } } }) : png());
+  await tools.get('mo_image_generate').execute({ prompt: input.prompt }, { callId: 'signed' });
+  const next = (await route('config')).data.config.providers[0];
+  assert.deepEqual(next.operations.generate.output.pick, [{ path: 'unusual.delivery.asset', as: 'url' }]);
+  assert.doesNotMatch(JSON.stringify(next), /cdn\.invalid|not-for-config/);
+  assert.deepEqual(calls.map(item => item.method), ['POST', 'GET']);
+});
+
+test('识别失败不记住错误或输入路径，已提交请求不覆盖后来手动选择的格式', async t => {
+  const { route, tools } = hostFor(t);
+  const provider = { ...relay, auth: { mode: 'none' }, operations: { generate: { output: 'detect' } } };
+  const outputs = [
+    { error: 'rejected', data: [{ b64_json: PNG }] },
+    { code: 400, output: { file: PNG } },
+    { output: [{ type: 'image_generation_call', status: 'in_progress', result: PNG }] },
+    { output: [{ type: 'function_call', result: PNG }] },
+    { type: 'image_generation.partial_image', b64_json: PNG },
+    { packet: { role: 'user', content: [{ type: 'input_image', data: PNG }] } },
+    { status: 'in_queue', url: 'https://other.invalid/preview.png' },
+    { sourceImage: PNG, mask: PNG, input: { photo: PNG }, thumb: PNG, metadata: { sample: PNG } },
+    { unexpected: { original: PNG, alternate: PNG } }
+  ];
+  await configure(route, provider);
+  const expectedCalls = outputs.length + 1;
+  const calls = stubFetch(t, async () => {
+    if (outputs.length) return json(outputs.shift());
+    await configure(route, { ...provider, operations: { generate: { output: 'binary' } } });
+    return json({ data: [{ b64_json: PNG }] });
+  });
+  const run = callId => tools.get('mo_image_generate').execute({ prompt: input.prompt }, { callId });
+  while (outputs.length) {
+    const left = outputs.length;
+    await assert.rejects(run('error-' + left));
+    assert.equal(outputs.length, left - 1);
+    assert.equal((await route('config')).data.config.providers[0].operations.generate.output, 'detect');
+  }
+  assert.ok(existsSync((await run('manual')).path));
+  assert.equal((await route('config')).data.config.providers[0].operations.generate.output, 'binary');
+  assert.equal(calls.length, expectedCalls);
+});
+
+test('自动识别复用首次响应，包括二进制、流式、多模态以及常用中转包络', async t => {
+  const provider = { ...relay, auth: { mode: 'none' }, operations: { generate: { output: 'detect' } } };
+  const adapter = resolveAdapter(provider, input.model);
+  let next;
+  const calls = stubFetch(t, () => next);
+  for (const [reply, expected] of [
+    [png(), 'binary'],
+    [json({ image: PNG }), 'image-base64'],
+    [json({ data: [{ b64_json: PNG, media_type: 'image/png' }] }), 'openrouter-images'],
+    [json({ output: [{ type: 'image_generation_call', result: PNG }] }), 'openai-responses'],
+    [json({ candidates: [{ content: { parts: [{ inlineData: { data: PNG } }] } }] }), 'google-gemini'],
+    [json({ choices: [{ message: { content: '![file](data:image/png;base64,' + PNG + ')' } }] }), 'openai-chat'],
+    [json({ assets: [{ url: 'data:image/png;base64,' + PNG }] }), 'relay-images'],
+    [new Response('data: ' + JSON.stringify({ type: 'image_generation.completed', b64_json: PNG }) + '\n\n',
+      { headers: { 'content-type': 'text/event-stream' } }), 'openai']
+  ]) {
+    next = reply;
+    const before = calls.length;
+    const result = await callImageApi('generate', adapter, provider, input);
+    assert.equal(result.detectedOutput, expected);
+    assert.equal(result.bytes.toString('base64'), PNG);
+    assert.equal(calls.length, before + 1);
+  }
+});
+
+test('异步自动识别在任务完成后保存可复用的自定义结果路径，提交回执不触发配置改写', async t => {
+  const { tools, route } = hostFor(t);
+  await configure(route, { ...relay, auth: { mode: 'none' }, operations: { generate: { output: 'detect' } } });
+  const read = async () => (await route('config')).data.config.providers[0].operations.generate.output;
+  const calls = stubFetch(t, async ({ method, url }) => {
+    if (method === 'POST') return new Response(null, { status: 202, headers: { Location: '/poll/42?sig=unique' } });
+    assert.equal(url.pathname, '/poll/42');
+    assert.equal(await read(), 'detect');
+    return json({ state: 'done', finish: { attachment: PNG }, preview: PNG });
+  });
+  const result = await tools.get('mo_image_generate').execute({ prompt: input.prompt }, { callId: 'task-detect' });
+  assert.equal(readFileSync(result.path).toString('base64'), PNG);
+  const output = await read();
+  assert.equal(output.kind, 'task');
+  assert.equal(output.pollUrlFrom, 'location');
+  assert.equal(output.resultPath, 'finish.attachment');
+  assert.equal(output.resultAs, 'base64');
+  assert.doesNotMatch(JSON.stringify(output), /unique|\/poll\/42/);
+  assert.deepEqual(calls.map(item => item.method), ['POST', 'GET']);
+});
+
+test('图生图用用户实际选择的参考图进行一次编辑，识别只写回 edit', async t => {
+  const { route, tools } = hostFor(t);
+  const provider = { ...relay, auth: { mode: 'none' },
+    modelOptions: { m: { fields: { image: { multipart: 'source' } } } },
+    operations: { generate: { output: 'binary' }, edit: { output: 'detect' } } };
+  await configure(route, provider);
+  const calls = stubFetch(t, ({ body }) => body instanceof FormData ? json({ data: [{ b64_json: PNG }] }) : png());
+  const source = await tools.get('mo_image_generate').execute({ prompt: input.prompt }, { callId: 'source' });
+  const result = await tools.get('mo_image_edit').execute({ prompt: 'edit this', images: [source.path] }, { callId: 'edit' });
+  assert.ok(existsSync(result.path));
+  assert.deepEqual(calls.map(item => item.url.pathname), ['/api/render', '/api/retouch']);
+  assert.equal(calls[1].body.get('prompt'), 'edit this');
+  const file = calls[1].body.get('source');
+  assert.equal(Buffer.from(await file.arrayBuffer()).toString('base64'), PNG);
+  const { operations } = (await route('config')).data.config.providers[0];
+  assert.equal(operations.generate.output, 'binary');
+  assert.equal(operations.edit.output, 'openai');
+});
+
 test('an unauthenticated draft can save, discover arbitrary model IDs, then generate through a custom operation', async (t) => {
   const { tools, route } = hostFor(t);
   const provider = { ...relay, auth: { mode: 'none' }, customEndpoints: { ...relay.customEndpoints, models: 'legacy-catalog' }, operations: {

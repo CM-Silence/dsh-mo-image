@@ -531,7 +531,8 @@ async function gatewayHarness(t) {
 
   const tools = [];
   const mod = await import('../lib/index.js?gw-journal-' + Math.random().toString(36).slice(2));
-  mod.apply(fakeContext(tools), { queue: { concurrency: 2, maxWaiting: 8 } });
+  // The delayed update check would otherwise consume a later test's mocked response.
+  mod.apply(fakeContext(tools), { queue: { concurrency: 2, maxWaiting: 8 }, update: { skipCheck: true } });
 
   const calls = [];
   const originalFetch = globalThis.fetch;
