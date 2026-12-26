@@ -95,6 +95,40 @@ async function harness(t, cfg = config()) {
   };
 }
 
+test('mask capability is model-specific, Auto chooses a compatible model, and edits forward a separate PNG', async t => {
+  const cfg = config();
+  const [other, model] = cfg.providers[0].models;
+  cfg.providers[0].modelOptions = { [model]: { mask: { enabled: true, name: 'edit_mask' } } };
+  cfg.active.model = 'auto';
+  const { settings, exec, home, calls, edit, generate, userRequest } = await harness(t, cfg);
+  exec.agent.session.header.cwd = home;
+  const original = path.join(home, 'source.png');
+  const mask = path.join(home, 'mask.png');
+  for (const file of [original, mask]) writeFileSync(file, Buffer.from(PNG_1PX, 'base64'));
+  const job = { prompt: 'change the marked area', images: [original], mask };
+  const catalog = await settings.execute({}, exec);
+  assert.deepEqual(catalog.maskModelIndexes, [1]);
+  assert.equal((await settings.execute({ model }, exec)).maskFormat, 'alpha');
+  assert.equal((await settings.execute({ model: other }, exec)).maskFormat, undefined);
+  userRequest();
+  await assert.rejects(generate.execute(job, exec), /mo_image_edit/);
+  await assert.rejects(edit.execute({ ...job, model: other }, exec), /蒙版/);
+  await assert.rejects(edit.execute({ ...job, images: [original, original] }, exec), /一张原图/);
+  const wrong = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAC0lEQVR4nGNggAIAAAkAAftSuKkAAAAASUVORK5CYII=', 'base64');
+  writeFileSync(mask, wrong);
+  await assert.rejects(edit.execute(job, exec), { code: 'badMask' });
+  assert.equal(calls.length, 0);
+  userRequest();
+  writeFileSync(mask, Buffer.from(PNG_1PX, 'base64'));
+  await edit.execute(job, exec);
+  assert.equal(calls.length, 1);
+  const body = calls[0].init.body;
+  assert.equal(body.get('model'), model);
+  assert.equal(body.get('edit_mask').type, 'image/png');
+  assert.equal(body.has('mask'), false);
+  assert.equal(Buffer.from(await body.get('edit_mask').arrayBuffer()).toString('base64'), PNG_1PX);
+});
+
 test('the settings tool returns a minimal json with the model and a one-line hint', async (t) => {
   const { settings, exec } = await harness(t);
   assert.ok(settings, 'mo_image_settings must be registered');
