@@ -216,8 +216,8 @@ test('默认只列常用协议：加上「未选择」「自定义」「更多�
   ]);
   assert.ok(optionValues(select).length <= 9, '默认渲染的 option 不能超过 9 条');
   assert.deepEqual(optionTexts(select), [
-    '未选择', 'OpenAI Images', 'OpenAI Chat Completions', 'OpenAI Responses',
-    'Google Gemini', '自定义', '更多协议…'
+    '未选择', 'OpenAI Images · /images/generations', 'OpenAI Chat Completions · /chat/completions', 'OpenAI Responses · /responses',
+    'Google Gemini · /models/{model}:generateContent', '自定义 · HTTP', '更多协议…'
   ]);
   // 「未选择」只是没选协议时的当前状态，不是可选项；没选协议就不发请求（见 protocol-required）。
   assert.equal(optionNodes(select)[0].props.disabled, true);
@@ -232,14 +232,14 @@ test('自定义协议在下拉里只有一项：标签走 i18n，不出现裸值
 
   const collapsed = protocolSelect(client.renderForm(props));
   assert.equal(customOptions(collapsed).length, 1, '收起时「自定义」只出现一次');
-  assert.deepEqual(customOptions(collapsed).map((option) => textOf(option).join('')), ['自定义'],
+  assert.deepEqual(customOptions(collapsed).map((option) => textOf(option).join('')), ['自定义 · HTTP'],
     '标签是 i18n 文案，不是裸 id，也不带括号');
 
   // 展开态同样只有一条：清单里没有 custom 这条协议，别把它当成「清单里已经没有的协议」再列一遍。
   collapsed.props.onChange({ target: { value: MORE } });
   const expanded = protocolSelect(client.renderForm(props));
   assert.equal(customOptions(expanded).length, 1, '展开后「自定义」也只出现一次');
-  assert.deepEqual(customOptions(expanded).map((option) => textOf(option).join('')), ['自定义']);
+  assert.deepEqual(customOptions(expanded).map((option) => textOf(option).join('')), ['自定义 · HTTP']);
 });
 
 test('点「更多协议…」展开全部协议并按组分段，且它不会变成选中的值', () => {
@@ -260,7 +260,7 @@ test('点「更多协议…」展开全部协议并按组分段，且它不会�
   assert.ok(values.includes('stability'), '长尾协议 stability 也在展开列表里');
   assert.equal(expanded.props.value, '', '「更多协议…」不能写进 draft');
   assert.deepEqual(optgroupLabels(expanded), ['通用', '兼容网关', '各家原生', '本地部署', '异步任务']);
-  assert.ok(optionTexts(expanded).includes('Stability AI'), '长尾协议的短名字');
+  assert.ok(optionTexts(expanded).includes('Stability AI · /v2beta/stable-image/generate'), '长尾协议也显示接口路径');
 });
 
 test('更多协议在原生选择器可用时同步展开并重新打开', () => {
@@ -299,7 +299,7 @@ test('展开后选中长尾协议：下拉回到收起状态并显示它自己�
   assert.equal(picked.props.value, 'stability');
   assert.equal(optgroupLabels(picked).length, 0, '选完不该停在展开态');
   assert.ok(optionValues(picked).length <= 9);
-  assert.ok(optionTexts(picked).includes('Stability AI'));
+  assert.ok(optionTexts(picked).includes('Stability AI · /v2beta/stable-image/generate'));
   assert.ok(optionValues(picked).includes(MORE), '还能再展开');
 });
 
