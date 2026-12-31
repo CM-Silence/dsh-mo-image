@@ -19,7 +19,7 @@ whenToUse: 修改或融合参考图时，需要当前上下文中没有的编辑
 
 ## 硬性约束（先读）
 
-- 按提示词和参考图编辑。
+- 扩图、蒙版、调机位和区域构图用 mo_image_edit 的 editor 入口，等用户确认。多角度用 camera。构图用 layout，背景可选，用户逐框描述或配图。框数不限，背景和配图共用限额。
 - 首次改图读 `mo_image_settings`，不可用时用 `mo_image_edit` 接收设置。`needsSettings` 表示未提交：采用完整设置，或在 `baseRevision` 应用 `changes`、清除 `removed`；缺基线才用 `refresh:true`。沿用有效提示词和参数。
 - 自动模型使用 `editModelIndexes` 从 `models` 选择，也可以省略 `model` 使用首个可改图的候选。需要具体尺寸、质量或参数时，传候选的模型 ID 查询。
 - ComfyUI 若返回 `referenceImages`，按其中的编号、用途和数量传 `images`。自动模式下，若所选候选位于 `referenceModelIndexes`，在缺少该候选详情或 `referenceRevision` 改变时查询一次。图片用途有歧义时向用户确认。
@@ -61,7 +61,7 @@ whenToUse: 修改或融合参考图时，需要当前上下文中没有的编辑
 示例：
 
 ```text
-Use Image 1 as the base. Replace only the background with a soft light-gray seamless studio backdrop. Keep the product, its position, scale, label text, reflections, and the original lighting completely unchanged. Match the new background's shadow direction to the product, no extra objects, no text, no watermark.
+Use Image 1. Replace only the background with a light-gray studio backdrop. Preserve the product, position, scale, label text, reflections and lighting. Match the shadow direction. No extra objects, text or watermark.
 ```
 
 ```text

@@ -2763,8 +2763,15 @@ test('蒙版位于特殊输入内，切换自定义上传编码时保留现有�
   expandModelOptions(client, provider, render);
   const group = () => collect(render(), item => item.props['data-mo-special-inputs'] === 'm')[0];
   const mask = () => collect(group(), item => item.props['data-mo-mask-input'] === 'm')[0];
+  const outpaint = () => collect(group(), item => item.props['data-mo-outpaint-input'] === 'm')[0];
+  const maskBox = () => collect(group(), item => item.props['data-param-box'] === 'mask')[0];
+  assert.ok(maskBox().props.style.border);
+  assert.equal(collect(maskBox(), item => item.type === 'input' || item.type === 'select').length, 1);
   assert.equal(mask().props.checked, false);
   assert.ok(!mask().props.disabled);
+  const limit = () => collect(group(), item => item.props['data-mo-canvas-field'] === 'images')[0];
+  assert.ok(limit());
+  limit().props.onChange({ target: { value: '4' } });
   mask().props.onChange({ target: { checked: true } });
   const field = key => collect(group(), item => item.props['aria-label'] === 'form.mask.' + key)[0];
   assert.equal(field('as'), undefined);
@@ -2772,12 +2779,25 @@ test('蒙版位于特殊输入内，切换自定义上传编码时保留现有�
   field('as').props.onChange({ target: { value: 'base64' } });
   field('format').props.onChange({ target: { value: 'white' } });
   field('name').props.onChange({ target: { value: 'input.mask' } });
+  assert.equal(outpaint().props.checked, false);
+  outpaint().props.onChange({ target: { checked: true } });
+  assert.equal(collect(group(), item => item.props['aria-label'] === 'form.mask.name').length, 1);
+  mask().props.onChange({ target: { checked: false } });
+  assert.equal(outpaint().props.checked, true);
+  assert.equal(field('name').props.value, 'input.mask');
+  outpaint().props.onChange({ target: { checked: false } });
+  for (const key of ['name', 'format', 'as']) assert.equal(field(key), undefined);
+  mask().props.onChange({ target: { checked: true } });
+  assert.equal(field('name').props.value, 'input.mask');
   await collect(render(), item => item.type === 'button' && text(item).join('').includes('form.save')).pop().props.onClick();
   assert.equal(saved.operations.edit.transport, 'json');
   assert.equal(saved.operations.generate.output, 'binary');
   assert.equal(saved.operations.edit.output, 'relay-images');
   assert.deepEqual(JSON.parse(JSON.stringify(saved.modelOptions.m.mask)),
     { enabled: true, as: 'base64', format: 'white', name: 'input.mask' });
+  assert.equal(saved.modelOptions.m.canvasCapabilities.mask, true);
+  assert.equal(saved.modelOptions.m.canvasCapabilities.outpaint, false);
+  assert.equal(saved.modelOptions.m.canvasCapabilities.images, 4);
   assert.equal(saved.modelOptions.other, undefined);
 });
 

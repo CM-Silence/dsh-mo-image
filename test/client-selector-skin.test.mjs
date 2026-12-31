@@ -5,7 +5,7 @@ import vm from 'node:vm';
 
 // Hook positions are centralized here; tests seed state by name so a hook
 // insertion only changes this table.
-const HOOK = { open: 2, pane: 3, view: 4, subProvider: 5, dragging: 9, message: 10, menuPos: 14, liveFraction: 15 };
+const HOOK = { open: 2, pane: 3, view: 4, subProvider: 5, message: 9, menuPos: 13, pressed: 16 };
 function seed(values) {
   return new Map(Object.entries(values).map(([key, value]) => [HOOK[key], value]));
 }
@@ -43,6 +43,8 @@ function loadClient(markers = {}) {
   };
 
   const document = {
+    addEventListener(type, fn) { markers.events?.set(type, fn); },
+    removeEventListener(type) { markers.events?.delete(type); },
     querySelectorAll(selector) {
       if (selector === 'style' && markers.codexDom) return [{ textContent: '.cmes-popover{position:fixed}', getAttribute() { return ''; } }];
       if (selector === '.cmes-trigger' && markers.codexDom) return [{ closest() { return null; } }];
@@ -473,6 +475,39 @@ test('the open codex quality pane renders one tick per quality level', () => {
   assert.match(text, /更快消耗/);
 });
 
+test('the quality knob responds to press before dragging and resets on cancellation', () => {
+  const state = seed({ open: true, pane: 'quality' });
+  const events = new Map();
+  const client = loadClient({ events, onStateChange: (index, next) => state.set(index, next) });
+  const card = () => client.render(client.h(client.__test.CodexImageSeat, {
+    t: ct, store: storeFixture(), setStore() {}, qualitySpec: railSpec
+  }), state);
+  const rail = () => collectClass(card(), 'cmes-rail')[0];
+  assert.equal(collectClass(card(), 'cmes-infinity').length, 0);
+  assert.equal(collectClass(collectClass(card(), 'cmes-modelName')[0], 'cmes-iconSmall').length, 1);
+  const slider = rail().props;
+  const styles = new Map(), classes = new Set();
+  slider.ref.current = {
+    getBoundingClientRect: () => ({ left: 0, width: 210 }),
+    style: { setProperty: (key, val) => styles.set(key, val), removeProperty: key => styles.delete(key) },
+    classList: { add: key => classes.add(key), remove: key => classes.delete(key) }
+  };
+  slider.onPointerDown({ button: 0, pointerId: 4, clientX: 43, preventDefault() {} });
+  assert.equal(state.get(HOOK.pressed), true);
+  assert.equal(rail().props['data-pressed'], '');
+  assert.equal(rail().props.className, 'cmes-rail');
+  events.get('pointermove')({ pointerId: 4, clientX: 60 });
+  assert.equal(styles.get('--cmes-live'), '0.25');
+  assert.ok(classes.has('dragging'));
+  events.get('pointercancel')({ pointerId: 7 });
+  assert.equal(rail().props['data-pressed'], '');
+  events.get('pointercancel')({ pointerId: 4 });
+  assert.equal(styles.size, 0);
+  assert.equal(classes.size, 0);
+  assert.equal(rail().props['data-pressed'], undefined);
+  assert.equal(events.size, 0);
+});
+
 test('the codex model pane starts on the provider list and offers Auto', () => {
   const client = loadClient();
   const tree = client.render(
@@ -499,7 +534,7 @@ test('a Codex model without quality displays a full, non-interactive Ultra rail'
       setStore() {},
       qualitySpec: null
     }),
-    seed({ open: true, pane: 'quality', message: true, dragging: true, liveFraction: 0.25 })
+    seed({ open: true, pane: 'quality', message: true, pressed: true })
   );
   const popover = collectClass(tree, 'cmes-popover')[0];
   assert.equal(popover.props['aria-label'], ct('seat.menuModel'));
@@ -512,6 +547,8 @@ test('a Codex model without quality displays a full, non-interactive Ultra rail'
   assert.equal(collectClass(tree, 'cmes-reset').length, 1);
   const rail = collectClass(tree, 'cmes-rail')[0];
   assert.equal(rail.props.style['--cmes-pos'], '1');
+  assert.equal(rail.props.style['--cmes-slide'], '0s');
+  assert.notEqual(collectClass(tree, 'cmes-fill')[0].props.style?.transition, 'none');
   assert.equal(rail.props['aria-disabled'], true);
   assert.equal(rail.props['aria-valuetext'], 'Ultra');
   assert.equal(rail.props['aria-valuenow'], rail.props['aria-valuemax']);
@@ -1159,9 +1196,9 @@ test('prompt optimization adds the star to the trigger and fast-mode to the popo
 
 test('the codex rail slides to the released stop instead of teleporting', () => {
   const source = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8');
-  assert.match(source, /const settleTo = \(index\) =>[\s\S]{0,600}classList\.remove\('dragging'\)[\s\S]{0,300}requestAnimationFrame\(write\)/,
-    'the deferred snap runs after the dragging class is gone');
-  assert.match(source, /settleTo\(index\)/, 'the release path uses it');
+  assert.match(source, /classList\.remove\('dragging'\)[\s\S]{0,100}removeProperty\('--cmes-live'\)/,
+    'release restores the snapped position and travel together');
+  assert.doesNotMatch(source, /setProperty\('--cmes-pos'/, 'no deferred writes to the selected stop');
   assert.match(source, /dragRef\.current = \{ pointerId: pointerId, startX: event \? event\.clientX : 0, moved: false \}/,
     'a press starts in click mode');
   const down = source.match(/const pointerDown = \(event\) => \{([\s\S]*?)\n      \};/);

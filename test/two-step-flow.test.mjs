@@ -135,7 +135,8 @@ test('the settings tool returns a minimal json with the model and a one-line hin
   assert.equal(settings.parameters.required, undefined, 'the settings tool takes no arguments');
 
   const result = await settings.execute({}, exec);
-  assert.deepEqual(Object.keys(result).sort(), ['canEdit', 'control', 'hint', 'model', 'outputLimit', 'proactiveRead', 'promptOptimization', 'provider', 'qualityMode', 'revision', 'sizeMode']);
+  assert.deepEqual(Object.keys(result).sort(), ['canEdit', 'control', 'editors', 'hint', 'model', 'outputLimit', 'proactiveRead', 'promptOptimization', 'provider', 'qualityMode', 'revision', 'sizeMode']);
+  assert.deepEqual(result.editors, ['camera', 'layout']);
   assert.equal(result.provider, 'p1', 'the provider is reported by id only');
   assert.equal(result.model, 'flux-2-klein-4b.safetensors');
   assert.equal(result.promptOptimization, true);
@@ -553,13 +554,13 @@ test('context replacement forces a full snapshot and blocks sibling image calls'
   const { settings, generate, exec, calls } = await harness(t);
   const before = await settings.execute({}, exec);
   exec.agent.session.surface.contentGeneration++;
-  const step = { ...exec, toolSet: {} };
+  const step = { ...exec, toolStep: {} };
   assert.deepEqual(await settings.execute({}, step), before);
   const sibling = await generate.execute({ prompt: 'a harbor' }, step);
   assert.equal(sibling.needsSettings, true);
   assert.equal(sibling.settings, undefined);
   assert.equal(calls.length, 0);
-  await generate.execute({ prompt: 'a harbor' }, { ...exec, toolSet: {} });
+  await generate.execute({ prompt: 'a harbor' }, { ...exec, toolStep: {} });
   assert.equal(calls.length, 1);
 });
 
@@ -705,10 +706,10 @@ test('configuration handed off once per step blocks sibling generation and editi
 
   const reference = path.join(home, 'reference.png');
   writeFileSync(reference, Buffer.from(PNG_1PX, 'base64'));
-  const toolSet = {};
+  const toolStep = {};
   const results = await Promise.all([
-    generate.execute({ prompt: '一座港口' }, { ...exec, toolSet, callId: 'stale-generate' }),
-    edit.execute({ prompt: '改成夜景', images: [reference] }, { ...exec, toolSet, callId: 'stale-edit' })
+    generate.execute({ prompt: '一座港口' }, { ...exec, toolStep, callId: 'stale-generate' }),
+    edit.execute({ prompt: '改成夜景', images: [reference] }, { ...exec, toolStep, callId: 'stale-edit' })
   ]);
   assert.ok(results.every((result) => result.needsSettings && result.path === ''));
   const handedOff = results.filter((result) => result.settings);
@@ -718,21 +719,36 @@ test('configuration handed off once per step blocks sibling generation and editi
   assert.equal(calls.length, 0);
   assert.equal((await settings.execute({}, exec)).unchanged, true);
 
-  await generate.execute({ prompt: '一座港口' }, { ...exec, toolSet: {}, callId: 'fresh-generate' });
+  await generate.execute({ prompt: '一座港口' }, { ...exec, toolStep: {}, callId: 'fresh-generate' });
   assert.equal(calls.length, 1);
   assert.equal(JSON.parse(calls[0].init.body).prompt, '一座港口');
 });
 
-test('image tools do not use settings read by a sibling call in the same step', async (t) => {
+for (const field of ['toolSet', 'toolStep']) {
+  test(`image generation waits for the step after reading settings (${field})`, async (t) => {
+    const { settings, generate, exec, calls } = await harness(t);
+    const step = { ...exec, [field]: {} };
+    const snapshot = await settings.execute({}, step);
+    assert.equal(snapshot.model, 'flux-2-klein-4b.safetensors');
+    const wait = await generate.execute({ prompt: 'a harbor' }, { ...step, callId: 'sibling' });
+    assert.equal(wait.needsSettings, true);
+    assert.equal(wait.settings, undefined);
+    assert.equal(calls.length, 0);
+    await generate.execute({ prompt: 'a harbor' }, { ...exec, [field]: {}, callId: 'submit' });
+    assert.equal(calls.length, 1);
+  });
+}
+
+test('toolStep takes precedence when the host also supplies a legacy toolSet', async (t) => {
   const { settings, generate, exec, calls } = await harness(t);
-  const step = { ...exec, toolSet: {} };
-  const snapshot = await settings.execute({}, step);
-  assert.equal(snapshot.model, 'flux-2-klein-4b.safetensors');
-  const wait = await generate.execute({ prompt: 'a harbor' }, step);
-  assert.equal(wait.needsSettings, true);
-  assert.equal(wait.settings, undefined);
+  const toolStep = {};
+  const toolSet = {};
+  await settings.execute({}, { ...exec, toolStep, toolSet });
+  const args = { prompt: 'a harbor' };
+  const sibling = await generate.execute(args, { ...exec, toolStep, toolSet: {}, callId: 'sibling' });
+  assert.equal(sibling.needsSettings, true);
   assert.equal(calls.length, 0);
-  await generate.execute({ prompt: 'a harbor' }, { ...exec, toolSet: {} });
+  await generate.execute(args, { ...exec, toolStep: {}, toolSet, callId: 'next' });
   assert.equal(calls.length, 1);
 });
 

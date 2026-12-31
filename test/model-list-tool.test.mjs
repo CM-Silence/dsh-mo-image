@@ -71,8 +71,9 @@ test('the plugin exposes a tool that reports the current settings as one small j
 
   const result = await tool.execute({}, { signal: new AbortController().signal });
 
-  assert.deepEqual(Object.keys(result).sort(), ['canEdit', 'control', 'hint', 'model', 'outputLimit', 'proactiveRead', 'promptOptimization', 'provider', 'qualityMode', 'revision', 'sizeMode'],
+  assert.deepEqual(Object.keys(result).sort(), ['canEdit', 'control', 'editors', 'hint', 'model', 'outputLimit', 'proactiveRead', 'promptOptimization', 'provider', 'qualityMode', 'revision', 'sizeMode'],
     'outside auto mode the payload carries no model list and no display names');
+  assert.deepEqual(result.editors, ['camera', 'layout']);
   assert.equal(result.provider, 'p-local', 'the provider is an id, not a name');
   assert.equal(result.model, 'flux-2-klein-4b.safetensors');
   assert.equal(result.promptOptimization, true);

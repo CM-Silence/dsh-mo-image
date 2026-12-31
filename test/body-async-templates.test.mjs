@@ -337,6 +337,9 @@ test('replicate 提交体：schema 只收一张时只用第一张并给出说明
 
   assert.deepEqual(out.body.input, { prompt: 'a fox', image: DATA_URL });
   assert.match(out.note, /只接受一张参考图/);
+  await assert.rejects(submitted(adapter, provider, {
+    model: 'acme/single-model', prompt: 'Image 1 and Image 2', images: images(2), editorReferences: true
+  }), /无法接收编辑器提供的全部参考图/);
 });
 
 test('replicate 提交体：schema 只声明 aspect_ratio 时按比例发', async (t) => {
@@ -362,6 +365,9 @@ test('replicate 提交体：拿不到 schema 时只发 input.prompt', async (t) 
   const provider = replicateProvider();
   const adapter = resolveAdapter(provider, 'acme/gone-model');
 
+  await assert.rejects(submitted(adapter, provider, {
+    model: 'acme/gone-model', prompt: 'Image 1', images: images(1), editorReferences: true
+  }), /无法接收编辑器提供的全部参考图/);
   const out = await submitted(adapter, provider, { model: 'acme/gone-model', prompt: 'a fox', fitted });
 
   assert.deepEqual(out.body, { input: { prompt: 'a fox' } });

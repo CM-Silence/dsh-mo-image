@@ -1954,15 +1954,15 @@ test('三张表的最后一列表头统一是「操作」并居中', async () =>
   assert.deepEqual(lastTexts, ['Actions', 'Actions', 'Actions'], '三张表的最后一列表头一致');
 });
 
-test('方框顺序：常规 → 模型 → 各 enum 方框（按表里的顺序）→ 尺寸 → 质量 → 参考图', async () => {
+test('方框顺序：常规 → 模型 → 各 enum 方框（按表里的顺序）→ 尺寸 → 质量 → 参考图 → 蒙版重绘 → 扩图', async () => {
   const { harness } = await openEditor(ENUM_CONFIG);
   const opened = openModelPanel(harness);
   const body = panelBody(opened);
   assert.ok(body, '模型选项面板的框体在');
   assert.deepEqual(findAll(body, (node) => node.props && node.props['data-param-box'])
     .map((node) => node.props['data-param-box']),
-  ['common', 'model', 'enum:1', 'enum:4', 'size', 'quality', 'image'],
-  '常规表 → 模型框 → enum 各自成框（按表里顺序）→ 尺寸 / 质量 / 参考图照旧在最后');
+  ['common', 'model', 'enum:1', 'enum:4', 'size', 'quality', 'image', 'mask', 'outpaint'],
+  '常规表 → 模型框 → enum 各自成框（按表里顺序）→ 尺寸 / 质量 / 参考图 / 蒙版重绘 / 扩图');
 });
 
 test('方框标题用正文主色（主题自适应），不再是次要灰', async () => {
@@ -1970,8 +1970,8 @@ test('方框标题用正文主色（主题自适应），不再是次要灰', as
   const opened = openModelPanel(harness);
   const boxes = findAll(opened, (node) => node.props && node.props['data-param-box']);
   assert.deepEqual(boxes.map((node) => node.props['data-param-box']),
-    ['common', 'model', 'enum:1', 'enum:4', 'size', 'quality', 'image'],
-    '常规 / 模型 / 各 enum / 尺寸 / 质量 / 参考图的方框都检查');
+    ['common', 'model', 'enum:1', 'enum:4', 'size', 'quality', 'image', 'mask', 'outpaint'],
+    '常规 / 模型 / 各 enum / 尺寸 / 质量 / 参考图 / 蒙版重绘 / 扩图的方框都检查');
   for (const box of boxes) {
     const key = box.props['data-param-box'];
     const title = box.children[0].children[0];
@@ -3530,12 +3530,11 @@ test('质量是一个独立方框：和尺寸同级、标题行带锁、占满�
   assert.equal(last.props['data-lock-key'], 'quality');
   assert.equal(last.props['aria-pressed'], 'false', '自配的网关默认不上锁');
 
-  // 方框顺序：常规 → 尺寸 → 质量 → 参考图（尺寸和质量挨着，都是「参数形状」这一类）。
-  // 方框顺序：常规 → 模型 → 尺寸 → 质量 → 参考图（模型是一个参数，紧跟参数表）。
+  // 尺寸和质量放在特殊输入的三个方框前面。
   const body = panelBody(opened);
   assert.ok(body, '模型选项面板的框体在');
   const order = findAll(body, (node) => node.props && node.props['data-param-box']).map((node) => node.props['data-param-box']);
-  assert.deepEqual(order, ['common', 'model', 'size', 'quality', 'image']);
+  assert.deepEqual(order, ['common', 'model', 'size', 'quality', 'image', 'mask', 'outpaint']);
 });
 
 test('没配过质量的模型：复选框不勾，参数名与挡位表整块不渲染', async () => {

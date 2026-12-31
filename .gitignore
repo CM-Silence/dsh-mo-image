@@ -4,6 +4,7 @@ generated-images/
 
 # local sandboxes
 .tmp-*/
+node_modules/
 
 # local-only release helpers (never committed)
 push.js

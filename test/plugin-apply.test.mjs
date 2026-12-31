@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { providerPresetManifest } from '../lib/adapters.js';
+import { resolveConfiguredOutput } from '../lib/provider-operations.js';
 
 test('apply registers tools, the prompt section and runtime skills', async (t) => {
   const home = mkdtempSync(path.join(os.tmpdir(), 'mo-image-apply-'));
@@ -26,15 +28,23 @@ test('apply registers tools, the prompt section and runtime skills', async (t) =
   const skills = [];
   const routes = [];
   const provided = new Map();
-  const events = new Set();
+  const listeners = new Map();
+  let guard;
   const fake = {
+    on(name, fn) {
+      if (!listeners.has(name)) listeners.set(name, []);
+      listeners.get(name).push(fn);
+    },
     effect(fn) {
       const disposer = fn();
       return typeof disposer === 'function' ? disposer : () => {};
     },
     inject(_deps, callback) { callback(fake); },
-    on(name) { events.add(name); },
-    tools: { register(def) { tools.push(def); return () => {}; } },
+    tools: {
+      register(def) { tools.push(def); return () => {}; },
+      guard(fn) { guard = fn; return () => {}; },
+      get(name) { return tools.find(tool => tool.name === name) || ['web_search', 'web_fetch'].includes(name); }
+    },
     webServer: {
       register(route) { routes.push(route); return () => {}; },
       getOrigin() { return ''; }
@@ -113,12 +123,68 @@ test('apply registers tools, the prompt section and runtime skills', async (t) =
   assert.doesNotMatch(text, /gpt-image-2\.5-sunburst/, 'strict mode must not advertise a different edit model');
   assert.match(text, /生成公式/);
   assert.match(text, /无 negative prompt/);
-  assert.ok(events.has('agent/pre-step'));
-  assert.ok(events.has('agent/turn-stopping'));
+  assert.ok(listeners.has('agent/pre-step'));
+  assert.ok(listeners.has('agent/turn-stopping'));
   const imageContext = sections.find((item) => item.name === 'mo-image:image-on-demand');
   assert.match(imageContext?.text(), /read_image/);
 
-  assert.equal(skills.length, 2);
+  assert.equal(skills.length, 3);
+  const setup = skills.find(({ name }) => name === 'mo-model-setup');
+  assert.ok(setup?.description && setup.whenToUse);
+  const catalog = setup.content.split('## 本版本的提供商预设').at(-1);
+  const rows = catalog.split('\n').filter(line => line.startsWith('- ')).map(line => line.slice(2).split(' | '));
+  const visible = providerPresetManifest();
+  assert.equal(rows.length, visible.length);
+  for (const item of visible) {
+    const label = item.name || item.labelZh || item.label;
+    const row = rows.find(([name, website]) => name === label && website === item.website);
+    assert.ok(row, label);
+    for (const field of item.credentials || []) if (field.required) assert.ok(row.includes(field.labelZh));
+  }
+  assert.equal(setup.resourceBase.kind, 'opaque');
+  assert.doesNotMatch(setup.content, /api\.test|gpt-image-2\.5-sunburst/);
+  assert.doesNotMatch(catalog, /sudocode/i);
+  assert.ok(setup.content.includes('`https://api.sudocode.chat/v1`'));
+  assert.match(setup.content, /图生图端点 \| 选 `\/images\/edits`/);
+  assert.match(setup.content, /gpt-image-2\.6-sunburst/);
+  await t.test('SudoCode guidance isolates the setup turn before the first image prompt', () => {
+    const emit = (name, ...args) => listeners.get(name).forEach(fn => fn(...args));
+    const restrictions = [];
+    const scopedTools = {
+      restrict({ allow }) {
+        restrictions.push(allow);
+        return () => restrictions.pop();
+      }
+    };
+    const agent = { session: {}, ctx: { get: name => name === 'tools' ? scopedTools : undefined } };
+    const message = { source: { kind: 'user' }, content: [
+      { type: 'text', text: '/mo-model-setup 请一步步教我在「生图模型」里配置提供商 "https://sudocode.chat/"。' }
+    ] };
+    emit('agent/inbox/claimed', { agent, message });
+    emit('session/event', agent.session, { type: 'user/message', data: message });
+    assert.deepEqual(restrictions, [['web_search', 'web_fetch']]);
+    assert.equal(section.text({ agent }), '');
+    const imageGuide = sections.find(item => item.name === 'mo-image:image-on-demand');
+    assert.match(imageGuide.text({ agent }), /只教用户操作/);
+    const other = { session: {} };
+    assert.match(section.text({ agent: other }), /gpt-image-2\.5-flare/);
+    assert.equal(guard({ agent: other, name: 'mo_image_settings' }), undefined);
+    for (const name of ['mo_image_settings', 'mo_image_generate', 'read', 'pwsh', 'browser', 'run_code']) {
+      assert.match(guard({ agent, name }), /只提供操作步骤/);
+    }
+    const fetchDoc = url => guard({ agent, name: 'web_fetch', arguments: { url } });
+    assert.equal(guard({ agent, name: 'web_search', arguments: { queries: ['site:sudocode.chat 图片 API'] } }), undefined);
+    assert.equal(fetchDoc('https://sudocode.chat/docs/image-api'), undefined);
+    assert.match(fetchDoc('https://sudocode.chat/docs/image-api#1'), /停止重试/);
+    emit('session/event', agent.session, { type: 'turn/end' });
+    assert.deepEqual(restrictions, []);
+    assert.match(section.text({ agent }), /gpt-image-2\.5-flare/);
+    assert.equal(guard({ agent, name: 'mo_image_settings' }), undefined);
+    assert.match(guard({ agent, name: 'pwsh', arguments: { command: 'Get-Content mo-image/config.json' } }), /已拦截/);
+  });
+  const outputs = [...setup.content.matchAll(/`(\{"kind":[^`]+\})`/g)]
+    .map(([, json]) => resolveConfiguredOutput(JSON.parse(json)));
+  assert.deepEqual(outputs.map(output => output.kind), ['json', 'task']);
   const generationSkill = skills.find((item) => item.name === 'mo-image-generation');
   const editingSkill = skills.find((item) => item.name === 'mo-image-editing');
   assert.ok(generationSkill);
@@ -129,12 +195,13 @@ test('apply registers tools, the prompt section and runtime skills', async (t) =
     assert.ok(editingSkill.content.includes(word));
   }
   assert.match(generationSkill.description, /提示词/);
-  assert.equal(routes.length, 9);
+  assert.equal(routes.length, 10);
+  assert.ok(routes.some(route => route.path === '/api/mo-image/editor' && route.auth === 'required'));
   assert.ok(routes.some((route) => route.path === '/api/mo-image/comfy/analyze'),
     'the settings page needs the analyze route to confirm a workflow mapping');
   assert.ok(routes.some((route) => route.path === '/api/mo-image/comfy/params'),
     'the settings page needs the params route to list literal inputs as parameter candidates');
-  assert.deepEqual(routes.map((route) => route.path).sort(), ['/api/mo-image/comfy/analyze', '/api/mo-image/comfy/params', '/api/mo-image/config', '/api/mo-image/detect-model-rule', '/api/mo-image/detect-protocol', '/api/mo-image/models', '/api/mo-image/poll-retry', '/api/mo-image/preview', '/api/mo-image/update']);
+  assert.deepEqual(routes.map((route) => route.path).sort(), ['/api/mo-image/comfy/analyze', '/api/mo-image/comfy/params', '/api/mo-image/config', '/api/mo-image/detect-model-rule', '/api/mo-image/detect-protocol', '/api/mo-image/editor', '/api/mo-image/models', '/api/mo-image/poll-retry', '/api/mo-image/preview', '/api/mo-image/update']);
 
   await t.test('all HTTP routes require DSH admission before entering their handlers', async () => {
     const rejected = {

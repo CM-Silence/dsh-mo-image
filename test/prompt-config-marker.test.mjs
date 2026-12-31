@@ -62,6 +62,7 @@ function fakeContext(tools, prompt, options = {}) {
       get(name, _scope, toolSet) {
         return toolSet?.has(name) === false ? undefined : tools.find((tool) => tool.name === name);
       },
+      ...options.toolLookup,
       guard() { return () => {}; }
     },
     webServer: { register(route) { return () => route; }, getOrigin() { return 'http://127.0.0.1:1'; } },
@@ -146,6 +147,25 @@ test('the unread marker uses the image tool when settings is absent from the cur
   const unavailable = marker({ ...exec, toolSet: new Set(['mo_image_generate']) });
   assert.match(unavailable, /直接调用生图\/改图工具接收配置/);
   assert.doesNotMatch(unavailable, /mo_image_settings/);
+});
+
+test('the PTC marker checks scoped bindings even when only run_code is directly visible', async (t) => {
+  const scope = {};
+  const { marker, exec } = await harness(t, { toolLookup: {
+    get: name => name === 'run_code' ? { name } : undefined,
+    getRegistration: (name, owner) => owner === scope && name === 'mo_image_settings' ? { name } : undefined
+  } });
+  const toolStep = { declarations: [{ name: 'run_code' }] };
+  assert.match(marker({ ...exec, scope, toolStep }), /先调用 mo_image_settings/);
+  assert.doesNotMatch(marker({ ...exec, toolStep }), /mo_image_settings/);
+});
+
+test('the marker respects a native step that omits the settings tool', async (t) => {
+  const { marker, exec } = await harness(t, { toolLookup: {
+    getRegistration: name => ({ name })
+  } });
+  const toolStep = { declarations: [{ name: 'mo_image_generate' }] };
+  assert.doesNotMatch(marker({ ...exec, toolStep }), /mo_image_settings/);
 });
 
 test('a failed settings registration still leaves the image tool and its fallback guidance', async (t) => {
