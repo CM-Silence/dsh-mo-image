@@ -103,6 +103,7 @@ const LOCAL_DEPLOYER_FIXTURE = [
 function loadClient({
   customMode = false,
   preserveFormState = false,
+  settingsCss = '',
   adapters = ADAPTERS,
   providerPresets = [],
   localPresets = []
@@ -141,14 +142,15 @@ function loadClient({
     __ModuleLoader__: { load(definition) { loaded = definition; } },
     addEventListener() {}, removeEventListener() {}, dispatchEvent() {}
   };
+  const styles = [];
   const document = {
     querySelectorAll() { return []; },
     querySelector() { return null; },
     getElementById() { return null; },
     createElement() { return { id: '', textContent: '', parentNode: null }; },
-    head: { appendChild() {} },
+    head: { appendChild(node) { styles.push(node.textContent); } },
     body: {},
-    styleSheets: [],
+    styleSheets: settingsCss ? [{ cssRules: [{ cssText: settingsCss }] }] : [],
     adoptedStyleSheets: []
   };
   const context = {
@@ -195,6 +197,7 @@ function loadClient({
 
   return {
     React, render,
+    css: styles.join('\n'),
     h: React.createElement,
     setCatalog() { api.__test.applyCatalog({
       adapters, providerPresets: providerPresets, localPresets: localPresets, capabilities: [],
@@ -596,6 +599,10 @@ test('选 custom 时多出头名与前缀两个输入框，值来自 provider.au
   const prefix = inputs.find((item) => item.props.name === 'auth-prefix');
   assert.ok(header, 'custom 要给请求头名称输入框');
   assert.ok(prefix, 'custom 要给前缀输入框');
+  const groups = collect(node, item => item.props.className === 'mo-image-field-group');
+  assert.ok(groups.some(group => insideOf(group, header) && insideOf(group, prefix)), '鉴权字段留出标签间距');
+  assert.ok(groups.some(group => collect(group, item => /^route-/.test(item.props.name)).length === 3),
+    '三个端点也按字段组排版');
   assert.equal(header.props.value, 'X-API-Key');
   assert.equal(prefix.props.value, 'Token ');
   // 两个标签都渲染出来（文案键是拼出来的，测试里用兜底字典兜住）。
@@ -2836,7 +2843,7 @@ function modelRowChildren(row) {
 }
 
 /**
- * 模型行第 1 行里的五个控件（与 DSH 设置页同一套）：拖动把手 / ID / 展开 / 删除 / 显示名称。
+ * 模型行五个控件的 DOM 顺序为拖动把手 / ID / 展开 / 删除 / 显示名称。
  * 返回 '' 的是展开面板——它们必须自己横跨整行，不能作为普通网格项参与排版。
  */
 function modelRowControlRole(item) {
@@ -2863,33 +2870,42 @@ function modelRowPanelKind(item) {
   return String(props.className || '') || String(item.type);
 }
 
-/**
- * 模型行的落位模型（只用来检查「谁会被排进第 1 列」）。
- *
- * 宿主样式表里 `.modelRow` 是 5 列网格（DSH ModelsSection：auto / 1.4fr / 1fr / auto / auto），
- * 没有显式 grid-column 的子项按 DOM 顺序依次占列；`grid-column: 1 / -1` 的面板自己起一行、
- * 横跨整行。列模板与窄宽度重排都归宿主，所以测试不复述列宽，只复述「5 列 + 顺序占列」这条
- * 布局协议——插件一旦把列定义内联抄回来，前面那条断言就会先红。
- */
-function modelRowPlacement(row) {
-  const COLUMNS = 5;
-  const cells = [];
-  let column = 1;
-  for (const item of modelRowChildren(row)) {
-    const style = item.props.style || {};
-    if (style.gridColumn === '1 / -1') {
-      cells.push({ item: item, columnStart: 1, span: COLUMNS });
-      column = 1;
-      continue;
-    }
-    if (column > COLUMNS) column = 1;
-    cells.push({ item: item, columnStart: column, span: 1 });
-    column += 1;
+test('DSH 0.4 缺少旧版样式时，折叠区、文字按钮与五控件模型行保留插件布局', () => {
+  const client = loadClient({
+    preserveFormState: true,
+    settingsCss: '.host_addModelButton{} .host_modelRow{grid-template-columns:subgrid} .host_customizedSummary::before{}'
+  });
+  client.setCatalog();
+  const provider = { id: 'p1', name: 'Relay', baseUrl: 'https://example.test', adapter: 'openai-images', models: ['m'] };
+  const render = () => renderForm(client, provider);
+  expandModelOptions(client, provider, render);
+  const form = render();
+  const classes = node => (node.props.className || '').split(/\s+/);
+  for (const [host, local] of [
+    ['customized', 'mo-image-fold'], ['customizedBody', 'mo-image-fold-body'],
+    ['linkButton', 'mo-image-text-action'], ['modelCatalog', 'mo-image-catalog'],
+    ['modelEntry', 'mo-image-model-entry'], ['modelRow', 'mo-image-model-row'],
+    ['modelName', 'mo-image-model-name'], ['modelDragHandle', 'mo-image-model-drag']
+  ]) {
+    const nodes = collect(form, node => classes(node).includes('host_' + host));
+    assert.ok(nodes.length && nodes.every(node => classes(node).includes(local)), host);
   }
-  return cells;
-}
+  const rules = client.css.replace(/\s+/g, ' ').split('}');
+  const checkRule = (selector, ...styles) => {
+    assert.ok(rules.some(rule => rule.includes(selector + ' {') && styles.every(style => rule.includes(style))),
+      selector + ' 缺少 ' + styles.join('、'));
+  };
+  checkRule('.mo-image-fold[open] > summary::before', 'rotate(45deg)');
+  checkRule('.mo-image-fold-body', 'gap: 12px');
+  checkRule('.mo-image-text-action', 'border: 0', 'background: transparent');
+  checkRule('.mo-image-model-entry > .mo-image-model-row',
+    'grid-template-columns: auto minmax(0, 1.4fr) minmax(0, 1fr) auto auto');
+  checkRule('.mo-image-model-name', 'grid-area: 1 / 3');
+  checkRule('@container (max-width: 440px)', 'grid-template-columns: auto minmax(0, 1fr) auto auto');
+  checkRule('.mo-image-model-name', 'grid-area: 2 / 1 / auto / -1');
+});
 
-test('模型行展开：面板整行铺开，第 1 列只留给拖动把手，列模板归宿主', () => {
+test('模型行展开：面板整行铺开，第 1 列只留给拖动把手，列模板由样式表控制', () => {
   // 两种来源各测一遍：展开后都是「模型参数」+「输出设置」两块面板；
   // 输出设置里的内容随来源走（两边都是两个预设下拉）。
   const cases = [
@@ -2922,25 +2938,18 @@ test('模型行展开：面板整行铺开，第 1 列只留给拖动把手，�
     const collapsed = rowOf(renderForm(client, provider));
     assert.ok(collapsed, item.label + '：模型行在');
 
-    // 列模板（以及 display / gap / align）都在宿主样式表里：内联一份就会盖住宿主的
-    // @container 窄宽度重排，还变成一份不会跟着 DSH 升级的副本。
-    const collapsedStyle = collapsed.props.style || {};
-
     const render = () => renderForm(client, provider);
     expandModelOptions(client, provider, render);
     const expanded = rowOf(render());
 
-    // c) 展开前后列模板一模一样（而且一直是宿主的，不是插件内联的）。
-    assert.equal(expanded.props.style && expanded.props.style.gridTemplateColumns,
-      collapsedStyle.gridTemplateColumns,
-      item.label + '：展开前后列模板不变');
-
-    // 行里只有面板能写 grid-column / grid-row：五个控件的位置由宿主样式表的类规则决定。
+    // 显示名称由样式表放到第三列，其他四个控件按 DOM 顺序放置。内联列宽会覆盖窄屏重排。
     for (const [state, row] of [['展开前', collapsed], ['展开后', expanded]]) {
+      assert.deepEqual(modelRowChildren(row).slice(0, 5).map(modelRowControlRole),
+        ['drag', 'id', 'toggle', 'delete', 'name'], item.label + '：' + state + '的模型行控件');
       const rowStyle = row.props.style || {};
       for (const key of ['display', 'gridTemplateColumns', 'alignItems', 'gap']) {
         assert.equal(rowStyle[key], undefined,
-          item.label + '：' + state + '的 .modelRow ' + key + ' 归宿主样式表');
+          item.label + '：' + state + '的 .modelRow ' + key + ' 归样式表');
       }
       for (const child of modelRowChildren(row)) {
         const style = child.props.style || {};
@@ -2950,7 +2959,7 @@ test('模型行展开：面板整行铺开，第 1 列只留给拖动把手，�
       }
     }
 
-    // a) 每个面板型直接子项都横跨整行。漏一个，它就会被当成下一个网格项排进第 1 列，
+    // 每个面板型直接子项都横跨整行。漏一个，它就会被当成下一个网格项排进第 1 列，
     //    把 auto 轨道撑大、压塌同一列里的两个输入框。
     const panels = modelRowChildren(expanded).filter((child) => !modelRowControlRole(child));
     assert.deepEqual(panels.map(modelRowPanelKind).sort(), item.panels.slice().sort(),
@@ -2968,16 +2977,6 @@ test('模型行展开：面板整行铺开，第 1 列只留给拖动把手，�
     const params = panels.find((panel) => modelRowPanelKind(panel) === 'inputSettings');
     assert.equal(collect(params, (node) => node.props && node.props[item.output] !== undefined).length, 0,
       item.label + '：模型参数面板里没有返回格式');
-
-    // b) 展开前后，只占第 1 列的直接子项只有拖动把手一个。
-    for (const [state, row] of [['展开前', collapsed], ['展开后', expanded]]) {
-      const firstColumn = modelRowPlacement(row)
-        .filter((cell) => cell.columnStart === 1 && cell.span === 1)
-        .map((cell) => cell.item);
-      assert.equal(firstColumn.length, 1, item.label + '：' + state + '第 1 列只有一格');
-      assert.equal(modelRowControlRole(firstColumn[0]), 'drag',
-        item.label + '：' + state + '第 1 列是拖动把手');
-    }
 
     // 两个输入框仍然能收缩；input 不支持 text-overflow，别再写这条无效样式。
     const fields = modelRowChildren(expanded)
